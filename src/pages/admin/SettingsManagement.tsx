@@ -66,8 +66,9 @@ export default function SettingsManagement() {
       } else {
         showToast(res.error || 'Email service needs SMTP_USER and SMTP_PASS.', 'error');
       }
-    } catch {
-      showToast('Failed to send test email.', 'error');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to send test email.';
+      showToast(msg, 'error');
     } finally {
       setTestingEmail(false);
     }

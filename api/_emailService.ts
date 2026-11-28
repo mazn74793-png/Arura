@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import nodemailer from 'nodemailer';
 
 const SUPER_ADMIN_EMAIL = 'motaem23y@gmail.com';
@@ -81,10 +82,22 @@ let cachedFirebaseConfig: FirebaseConfig | null = null;
 
 function getFirebaseConfig(): FirebaseConfig {
   if (cachedFirebaseConfig) return cachedFirebaseConfig;
-  const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-  const raw = fs.readFileSync(configPath, 'utf8');
-  cachedFirebaseConfig = JSON.parse(raw) as FirebaseConfig;
-  return cachedFirebaseConfig;
+  const candidatePaths = [
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../firebase-applet-config.json'),
+  ];
+  for (const configPath of candidatePaths) {
+    try {
+      if (fs.existsSync(configPath)) {
+        const raw = fs.readFileSync(configPath, 'utf8');
+        cachedFirebaseConfig = JSON.parse(raw) as FirebaseConfig;
+        return cachedFirebaseConfig;
+      }
+    } catch {
+      // Try next candidate path
+    }
+  }
+  throw new Error('firebase-applet-config.json not found on server.');
 }
 
 function escapeHtml(value: unknown): string {
@@ -152,7 +165,7 @@ function getStoreUrl(originHeader?: string): string {
 
 function getSmtpConfig() {
   const user = (process.env.SMTP_USER || '').trim();
-  const pass = (process.env.SMTP_PASS || '').trim();
+  const pass = (process.env.SMTP_PASS || '').replace(/\s+/g, '').trim();
   const host = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
   const port = Number(process.env.SMTP_PORT || '465') || 465;
   const fromName = sanitizeHeaderValue(process.env.SMTP_FROM_NAME || 'Aurora Brand');
@@ -679,30 +692,45 @@ export async function handleSendEmailRequest(
 
   if (body.type === 'test') {
     const recipients = deduplicateEmails([authCheck.email, ...allAdminRecipients]);
-    await transporter.sendMail({
-      from: fromHeader,
-      to: recipients,
-      subject: 'Aurora Brand — Email System Active',
-      html: wrapEmailLayout(
-        'Email System Active',
-        'SYSTEM CHECK',
-        `<h1 style="margin:0 0 12px 0;font-size:22px;color:#ffffff;">Email System Connected</h1>
-         <p style="margin:0 0 12px 0;font-size:14px;color:#d4d4d4;">Your Aurora email notifications are configured and active.</p>
-         <p style="margin:0;font-size:12px;font-family:monospace;color:#a3a3a3;">Active admin recipients (${recipients.length}): ${escapeHtml(recipients.join(', '))}</p>`,
-        storeUrl,
-        settings.contactEmail
-      ),
-    });
+    try {
+      await transporter.sendMail({
+        from: fromHeader,
+        to: recipients,
+        subject: 'Aurora Brand — Email System Active',
+        html: wrapEmailLayout(
+          'Email System Active',
+          'SYSTEM CHECK',
+          `<h1 style="margin:0 0 12px 0;font-size:22px;color:#ffffff;">Email System Connected</h1>
+           <p style="margin:0 0 12px 0;font-size:14px;color:#d4d4d4;">Your Aurora email notifications are configured and active.</p>
+           <p style="margin:0;font-size:12px;font-family:monospace;color:#a3a3a3;">Active admin recipients (${recipients.length}): ${escapeHtml(recipients.join(', '))}</p>`,
+          storeUrl,
+          settings.contactEmail
+        ),
+      });
 
-    return {
-      status: 200,
-      body: {
-        ok: true,
-        configured: true,
-        sentCount: recipients.length,
-        recipients,
-      },
-    };
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          configured: true,
+          sentCount: recipients.length,
+          recipients,
+        },
+      };
+    } catch (mailError) {
+      const msg = mailError instanceof Error ? mailError.message : 'SMTP send failed.';
+      console.error('Test email failed:', mailError);
+      return {
+        status: 502,
+        body: {
+          ok: false,
+          configured: true,
+          error: msg.includes('Invalid login') || msg.includes('535')
+            ? 'Gmail rejected login. Verify SMTP_USER and your 16-character App Password in SMTP_PASS.'
+            : `Email delivery failed: ${msg}`,
+        },
+      };
+    }
   }
 
   if (body.type === 'order_status') {
@@ -718,15 +746,21 @@ export async function handleSendEmailRequest(
     }
 
     const statusMail = buildOrderStatusEmail(body as OrderStatusPayload, settings, storeUrl);
-    await transporter.sendMail({
-      from: fromHeader,
-      to: body.email.trim().toLowerCase(),
-      replyTo: isValidEmail(settings.contactEmail) ? settings.contactEmail : smtp.user,
-      subject: statusMail.subject,
-      html: statusMail.html,
-    });
+    try {
+      await transporter.sendMail({
+        from: fromHeader,
+        to: body.email.trim().toLowerCase(),
+        replyTo: isValidEmail(settings.contactEmail) ? settings.contactEmail : smtp.user,
+        subject: statusMail.subject,
+        html: statusMail.html,
+      });
 
-    return { status: 200, body: { ok: true, configured: true } };
+      return { status: 200, body: { ok: true, configured: true } };
+    } catch (mailError) {
+      const msg = mailError instanceof Error ? mailError.message : 'SMTP send failed.';
+      console.error('Order status email failed:', mailError);
+      return { status: 502, body: { ok: false, configured: true, error: msg } };
+    }
   }
 
   if (body.type === 'new_drop') {
@@ -765,27 +799,33 @@ export async function handleSendEmailRequest(
     const batchSize = 45;
     let sentCount = 0;
 
-    for (let i = 0; i < audience.length; i += batchSize) {
-      const batch = audience.slice(i, i + batchSize);
-      await transporter.sendMail({
-        from: fromHeader,
-        to: smtp.user,
-        bcc: batch,
-        replyTo: isValidEmail(settings.contactEmail) ? settings.contactEmail : smtp.user,
-        subject: dropMail.subject,
-        html: dropMail.html,
-      });
-      sentCount += batch.length;
-    }
+    try {
+      for (let i = 0; i < audience.length; i += batchSize) {
+        const batch = audience.slice(i, i + batchSize);
+        await transporter.sendMail({
+          from: fromHeader,
+          to: smtp.user,
+          bcc: batch,
+          replyTo: isValidEmail(settings.contactEmail) ? settings.contactEmail : smtp.user,
+          subject: dropMail.subject,
+          html: dropMail.html,
+        });
+        sentCount += batch.length;
+      }
 
-    return {
-      status: 200,
-      body: {
-        ok: true,
-        configured: true,
-        sentCount,
-      },
-    };
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          configured: true,
+          sentCount,
+        },
+      };
+    } catch (mailError) {
+      const msg = mailError instanceof Error ? mailError.message : 'SMTP send failed.';
+      console.error('New drop broadcast failed:', mailError);
+      return { status: 502, body: { ok: false, configured: true, sentCount, error: msg } };
+    }
   }
 
   return { status: 400, body: { ok: false, error: 'Unsupported email type.' } };

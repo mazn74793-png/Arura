@@ -106,6 +106,22 @@ export async function sendOrderEmails(params: {
   return { ok: false, configured: false };
 }
 
+async function parseApiResponse(res: Response): Promise<EmailDispatchResult> {
+  const rawText = await res.text();
+  try {
+    return JSON.parse(rawText) as EmailDispatchResult;
+  } catch {
+    return {
+      ok: false,
+      configured: false,
+      error:
+        res.status === 404 || rawText.trim().startsWith('<')
+          ? 'Email server endpoint (/api/send-email) is unavailable on this preview/host. Make sure the backend is deployed with SMTP_USER and SMTP_PASS.'
+          : `Unexpected server response (${res.status}).`,
+    };
+  }
+}
+
 export async function sendOrderStatusEmail(params: {
   orderId: string;
   customerName: string;
@@ -125,7 +141,7 @@ export async function sendOrderStatusEmail(params: {
       ...params,
     }),
   });
-  return (await res.json()) as EmailDispatchResult;
+  return parseApiResponse(res);
 }
 
 export async function sendNewDropEmail(product: {
@@ -146,7 +162,7 @@ export async function sendNewDropEmail(product: {
       product,
     }),
   });
-  return (await res.json()) as EmailDispatchResult;
+  return parseApiResponse(res);
 }
 
 export async function sendTestEmail(): Promise<EmailDispatchResult> {
@@ -156,5 +172,5 @@ export async function sendTestEmail(): Promise<EmailDispatchResult> {
     headers,
     body: JSON.stringify({ type: 'test' }),
   });
-  return (await res.json()) as EmailDispatchResult;
+  return parseApiResponse(res);
 }
