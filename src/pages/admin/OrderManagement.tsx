@@ -42,6 +42,7 @@ import {
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { formatPrice } from '../../lib/currency';
+import { sendOrderStatusEmail } from '../../lib/email';
 
 type DateFilterPreset = 'all' | 'today' | 'yesterday' | 'last7' | 'month' | 'custom';
 
@@ -103,6 +104,16 @@ export default function OrderManagement() {
         message: `Your Aurora order status has been updated to: ${status.toUpperCase()}.`,
         createdAt: serverTimestamp()
       });
+
+      if (targetOrder?.email) {
+        sendOrderStatusEmail({
+          orderId,
+          customerName: targetOrder.customerName,
+          email: targetOrder.email,
+          status,
+          total: targetOrder.total,
+        }).catch((mailErr) => console.warn('Status email failed:', mailErr));
+      }
 
       if (selectedOrder?.id === orderId) {
         setSelectedOrder(prev => prev ? { ...prev, status } : null);

@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
-import { Save, Video, Upload, CheckCircle2, AlertCircle, Loader2, Globe, X, Trash2, Monitor, Smartphone } from 'lucide-react';
+import { Save, Video, Upload, CheckCircle2, AlertCircle, Loader2, Globe, X, Trash2, Monitor, Smartphone, Mail, Send } from 'lucide-react';
 import { uploadToCloudinary } from '../../lib/cloudinary';
 import { motion, AnimatePresence } from 'motion/react';
+import { fetchEmailServiceStatus, sendTestEmail, type EmailServiceStatus } from '../../lib/email';
 
 export default function SettingsManagement() {
   const [videoUrl, setVideoUrl] = useState('');
@@ -20,6 +21,8 @@ export default function SettingsManagement() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploadingTarget, setUploadingTarget] = useState<'video' | 'mobileVideo' | 'logo' | null>(null);
+  const [emailStatus, setEmailStatus] = useState<EmailServiceStatus | null>(null);
+  const [testingEmail, setTestingEmail] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
@@ -51,7 +54,24 @@ export default function SettingsManagement() {
       }
     }
     fetchSettings();
+    fetchEmailServiceStatus().then(setEmailStatus);
   }, []);
+
+  const handleTestEmail = async () => {
+    setTestingEmail(true);
+    try {
+      const res = await sendTestEmail();
+      if (res.ok) {
+        showToast(`Test email sent to ${res.sentCount || 1} admin inbox(es).`, 'success');
+      } else {
+        showToast(res.error || 'Email service needs SMTP_USER and SMTP_PASS.', 'error');
+      }
+    } catch {
+      showToast('Failed to send test email.', 'error');
+    } finally {
+      setTestingEmail(false);
+    }
+  };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, target: 'video' | 'mobileVideo' | 'logo') => {
     const file = e.target.files?.[0];
@@ -384,7 +404,7 @@ export default function SettingsManagement() {
               />
             </div>
             <div className="space-y-2 md:col-span-2">
-              <label className="text-[10px] font-mono uppercase tracking-widest text-blue-400">Admin Notification Email (For Orders)</label>
+              <label className="text-[10px] font-mono uppercase tracking-widest text-blue-400">Extra Order Notification Email (Optional)</label>
               <input
                 type="email"
                 value={automationEmail}
@@ -393,9 +413,46 @@ export default function SettingsManagement() {
                 className="w-full bg-black border border-blue-500/20 rounded-xl p-3.5 focus:border-blue-400 transition-colors outline-none font-mono text-xs"
               />
               <p className="text-[9px] font-mono text-neutral-500 uppercase tracking-widest">
-                This email receives order notifications and customer messages.
+                Every new order automatically emails the customer AND all admins in Manage Admins + this email.
               </p>
             </div>
+          </div>
+
+          <div className="p-5 bg-black/50 border border-white/10 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 bg-white/5 border border-white/10 rounded-xl shrink-0">
+                <Mail className="w-4 h-4 text-neutral-300" />
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-mono uppercase tracking-widest text-white font-bold">
+                    Email Automation
+                  </span>
+                  <span
+                    className={`text-[9px] font-mono uppercase tracking-widest px-2 py-0.5 rounded-full border ${
+                      emailStatus?.configured
+                        ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                        : 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                    }`}
+                  >
+                    {emailStatus?.configured ? 'Ready' : 'Setup Needed (SMTP_USER / SMTP_PASS)'}
+                  </span>
+                </div>
+                <p className="text-[10px] font-mono text-neutral-400 leading-relaxed">
+                  Sends customer order confirmations, status updates, all-admin order alerts, and New Drop announcements.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleTestEmail}
+              disabled={testingEmail}
+              className="px-5 py-2.5 bg-white/10 hover:bg-white hover:text-black border border-white/15 rounded-xl font-mono text-[10px] uppercase tracking-widest font-bold transition-all flex items-center justify-center gap-2 shrink-0 disabled:opacity-50"
+            >
+              {testingEmail ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+              <span>{testingEmail ? 'Sending...' : 'Send Test Email'}</span>
+            </button>
           </div>
         </div>
 

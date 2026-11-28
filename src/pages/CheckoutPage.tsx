@@ -8,6 +8,7 @@ import { cn } from '../lib/utils';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import { formatPrice } from '../lib/currency';
+import { sendOrderEmails } from '../lib/email';
 
 export default function CheckoutPage() {
   const navigate = useNavigate();
@@ -98,34 +99,17 @@ export default function CheckoutPage() {
       const docRef = await addDoc(collection(db, 'orders'), orderData);
       setOrderId(docRef.id);
 
-      const web3Key = import.meta.env.VITE_WEB3FORMS_KEY;
-      if (web3Key && web3Key !== 'YOUR_ACCESS_KEY_HERE') {
-        const formData = new FormData();
-        formData.append('access_key', web3Key);
-        formData.append('subject', `New Order from ${customerName} - ${formatPrice(cartTotal)}`);
-        formData.append('from_name', 'AURORA Store');
-        formData.append('Order ID', docRef.id);
-        formData.append('Customer', customerName);
-        formData.append('Email', email);
-        formData.append('Automation Email', automationEmail);
-        formData.append('Phone', phone);
-        formData.append('Address', address);
-        formData.append('Total', `${formatPrice(cartTotal)}`);
-        formData.append(
-          'Items',
-          cart
-            .map(
-              item =>
-                `${item.name} (${item.size}${item.color ? ` / ${item.color}` : ''}) x${item.quantity} [Image: ${item.image || 'N/A'}]`
-            )
-            .join('\n')
-        );
-
-        fetch('https://api.web3forms.com/submit', {
-          method: 'POST',
-          body: formData
-        }).catch(console.error);
-      }
+      // Dispatch customer confirmation email + all-admins alert email
+      sendOrderEmails({
+        orderId: docRef.id,
+        customerName,
+        email,
+        phone,
+        address,
+        items: cart,
+        total: cartTotal,
+        automationEmail,
+      }).catch((mailErr) => console.warn('Order email dispatch error:', mailErr));
 
       clearCart();
       setIsSuccess(true);

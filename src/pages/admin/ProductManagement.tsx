@@ -24,11 +24,13 @@ import {
   ArrowLeft,
   CheckCircle2,
   AlertCircle,
+  BellRing,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { uploadToCloudinary } from '../../lib/cloudinary';
 import { motion, AnimatePresence } from 'motion/react';
 import { formatPrice } from '../../lib/currency';
+import { sendNewDropEmail } from '../../lib/email';
 
 const CATEGORY_OPTIONS: { id: Category; label: string }[] = [
   { id: 'shirt', label: 'Shirts' },
@@ -53,6 +55,8 @@ export default function ProductManagement() {
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | Category>('all');
   const [manualImageUrl, setManualImageUrl] = useState('');
+  const [notifySubscribersOnAdd, setNotifySubscribersOnAdd] = useState(true);
+  const [notifyingId, setNotifyingId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
@@ -162,8 +166,29 @@ export default function ProductManagement() {
         await updateDoc(doc(db, 'products', editingProduct.id), data);
         showToast('Piece updated successfully.', 'success');
       } else {
-        await addDoc(collection(db, 'products'), { ...data, createdAt: serverTimestamp() });
-        showToast('Piece cataloged successfully.', 'success');
+        const createdRef = await addDoc(collection(db, 'products'), {
+          ...data,
+          createdAt: serverTimestamp(),
+        });
+        if (notifySubscribersOnAdd) {
+          const mailRes = await sendNewDropEmail({
+            id: createdRef.id,
+            name: data.name,
+            price: data.price,
+            originalPrice: data.originalPrice,
+            category: data.category,
+            description: data.description,
+            image: data.images[0],
+          }).catch(() => ({ ok: false, sentCount: 0 } as any));
+
+          if (mailRes?.ok && typeof mailRes.sentCount === 'number' && mailRes.sentCount > 0) {
+            showToast(`Piece cataloged & drop email sent to ${mailRes.sentCount} subscribers.`, 'success');
+          } else {
+            showToast('Piece cataloged successfully.', 'success');
+          }
+        } else {
+          showToast('Piece cataloged successfully.', 'success');
+        }
       }
       setIsFormOpen(false);
       setEditingProduct(null);
@@ -174,6 +199,34 @@ export default function ProductManagement() {
       showToast('Action failed. Check permissions or input values.', 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleBroadcastProduct = async (product: Product) => {
+    setNotifyingId(product.id);
+    try {
+      const res = await sendNewDropEmail({
+        id: product.id,
+        name: product.name,
+        price: product.price,
+        originalPrice: product.originalPrice ?? null,
+        category: product.category,
+        description: product.description,
+        image: product.images[0],
+      });
+      if (res.ok) {
+        if ((res.sentCount || 0) > 0) {
+          showToast(`Drop announcement emailed to ${res.sentCount} customers.`, 'success');
+        } else {
+          showToast(res.message || 'No subscriber emails found yet.', 'error');
+        }
+      } else {
+        showToast(res.error || 'Failed to send drop email. Check SMTP settings.', 'error');
+      }
+    } catch {
+      showToast('Failed to send drop email.', 'error');
+    } finally {
+      setNotifyingId(null);
     }
   };
 
@@ -703,6 +756,25 @@ export default function ProductManagement() {
                 </div>
               </div>
 
+              {!editingProduct && (
+                <label className="flex items-start gap-3 p-4 rounded-xl bg-white/5 border border-white/10 cursor-pointer hover:border-white/25 transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={notifySubscribersOnAdd}
+                    onChange={(e) => setNotifySubscribersOnAdd(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-white rounded cursor-pointer"
+                  />
+                  <div className="space-y-0.5">
+                    <span className="text-xs font-mono uppercase tracking-widest text-white font-bold block">
+                      Notify Subscribers & Customers by Email
+                    </span>
+                    <span className="text-[10px] font-mono text-neutral-400 block">
+                      Automatically emails newsletter subscribers and signed-up customers about this new drop.
+                    </span>
+                  </div>
+                </label>
+              )}
+
               <div className="pt-6 border-t border-white/10 flex justify-end gap-3">
                 <button
                   type="button"
@@ -826,6 +898,21 @@ export default function ProductManagement() {
               </div>
 
               <div className="flex sm:flex-col gap-2 w-full sm:w-auto shrink-0">
+                <button
+                  type="button"
+                  disabled={notifyingId === product.id}
+                  onClick={() => handleBroadcastProduct(product)}
+                  className="flex-1 sm:flex-none px-4 py-2.5 sm:p-3 bg-emerald-500/10 hover:bg-emerald-500 border border-emerald-500/20 text-emerald-400 hover:text-black transition-all rounded-xl flex items-center justify-center gap-2 text-xs font-mono uppercase tracking-widest disabled:opacity-50"
+                  title="Send New Drop Email to Subscribers & Customers"
+                >
+                  {notifyingId === product.id ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <BellRing className="w-4 h-4" />
+                  )}
+                  <span className="sm:hidden">Notify Drop</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => openEdit(product)}
