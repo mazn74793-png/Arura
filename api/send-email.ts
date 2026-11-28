@@ -186,6 +186,40 @@ function getStoreUrl(originHeader?: string): string {
   return DEFAULT_STORE_URL;
 }
 
+function getPublicAssetBaseUrl(storeUrl: string): string {
+  const lower = storeUrl.toLowerCase();
+  if (
+    lower.startsWith('https://') &&
+    !lower.includes('localhost') &&
+    !lower.includes('127.0.0.1') &&
+    !lower.includes('.run.app') &&
+    !lower.includes('.aistudio') &&
+    !lower.includes('googleusercontent') &&
+    !lower.includes('webcontainer')
+  ) {
+    return storeUrl.replace(/\/$/, '');
+  }
+  return DEFAULT_STORE_URL;
+}
+
+function resolveEmailImageUrl(rawUrl: unknown, assetBaseUrl: string, fallback = ''): string {
+  if (typeof rawUrl !== 'string') return fallback;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return fallback;
+  if (trimmed.startsWith('/')) {
+    return safeHttpUrl(`${assetBaseUrl}${trimmed}`, fallback);
+  }
+  return safeHttpUrl(trimmed, fallback);
+}
+
+function resolveReplyToEmail(contactEmail: string, smtpUser: string): string {
+  const trimmed = contactEmail.trim().toLowerCase();
+  if (isValidEmail(trimmed) && trimmed !== 'concierge@aurora.studio') {
+    return trimmed;
+  }
+  return smtpUser;
+}
+
 function getSmtpConfig() {
   const user = (process.env.SMTP_USER || '').trim();
   const pass = (process.env.SMTP_PASS || '').replace(/\s+/g, '').trim();
@@ -414,12 +448,21 @@ async function listCollectionEmails(collectionName: 'subscribers' | 'users', idT
 function wrapEmailLayout(
   title: string,
   badge: string,
+  preheader: string,
   bodyHtml: string,
   storeUrl: string,
-  contactEmail: string
+  contactEmail: string,
+  logoUrl: string,
+  footerNote?: string
 ): string {
   const safeStore = escapeHtml(storeUrl);
   const safeContact = escapeHtml(contactEmail);
+  const safeLogo = escapeHtml(logoUrl);
+  const safePreheader = escapeHtml(preheader);
+  const extraFooter = footerNote
+    ? `<p style="margin:0 0 10px 0;font-size:11px;color:#71717a;">${escapeHtml(footerNote)}</p>`
+    : '';
+
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -427,33 +470,49 @@ function wrapEmailLayout(
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>${escapeHtml(title)}</title>
   </head>
-  <body style="margin:0;padding:0;background-color:#050505;color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#050505;padding:32px 16px;">
+  <body style="margin:0;padding:0;background-color:#f4f4f5;color:#18181b;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+    <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">${safePreheader}</div>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f4f4f5;padding:28px 14px;">
       <tr>
         <td align="center">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#0d0d0d;border:1px solid #222222;border-radius:16px;overflow:hidden;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#ffffff;border:1px solid #e4e4e7;border-radius:14px;overflow:hidden;">
             <tr>
-              <td style="padding:28px 32px;border-bottom:1px solid #1e1e1e;background-color:#000000;">
+              <td style="padding:20px 28px;background-color:#0a0a0a;">
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                   <tr>
-                    <td style="font-size:24px;font-weight:800;letter-spacing:-0.04em;color:#ffffff;">AURORA</td>
-                    <td align="right" style="font-size:10px;font-family:monospace;letter-spacing:0.22em;text-transform:uppercase;color:#a3a3a3;">${escapeHtml(badge)}</td>
+                    <td style="vertical-align:middle;">
+                      <a href="${safeStore}" style="text-decoration:none;color:#ffffff;display:inline-block;">
+                        <table role="presentation" cellspacing="0" cellpadding="0">
+                          <tr>
+                            <td style="vertical-align:middle;padding-right:12px;">
+                              <img src="${safeLogo}" alt="Aurora Brand Logo" width="40" height="40" style="display:block;width:40px;height:40px;border-radius:999px;object-fit:cover;border:1px solid #3f3f46;background-color:#18181b;" />
+                            </td>
+                            <td style="vertical-align:middle;">
+                              <div style="font-size:18px;font-weight:800;letter-spacing:0.06em;color:#ffffff;line-height:1.1;">AURORA</div>
+                              <div style="font-size:10px;letter-spacing:0.18em;color:#a1a1aa;text-transform:uppercase;margin-top:2px;">Minimalist Streetwear</div>
+                            </td>
+                          </tr>
+                        </table>
+                      </a>
+                    </td>
+                    <td align="right" style="vertical-align:middle;font-size:11px;font-family:monospace;letter-spacing:0.12em;text-transform:uppercase;color:#d4d4d8;">${escapeHtml(badge)}</td>
                   </tr>
                 </table>
               </td>
             </tr>
             <tr>
-              <td style="padding:32px;">
+              <td style="padding:28px;">
                 ${bodyHtml}
               </td>
             </tr>
             <tr>
-              <td style="padding:24px 32px;border-top:1px solid #1e1e1e;background-color:#080808;font-size:11px;color:#737373;line-height:1.6;">
-                <p style="margin:0 0 8px 0;">AURORA BRAND • Minimalist Streetwear</p>
+              <td style="padding:20px 28px;border-top:1px solid #e4e4e7;background-color:#fafafa;font-size:12px;color:#52525b;line-height:1.6;">
+                ${extraFooter}
+                <p style="margin:0 0 6px 0;font-weight:600;color:#18181b;">Aurora Brand</p>
                 <p style="margin:0;">
-                  Store: <a href="${safeStore}" style="color:#d4d4d4;text-decoration:none;">${safeStore}</a>
+                  Store: <a href="${safeStore}" style="color:#18181b;text-decoration:underline;">${safeStore}</a>
                   &nbsp;|&nbsp;
-                  Support: <a href="mailto:${safeContact}" style="color:#d4d4d4;text-decoration:none;">${safeContact}</a>
+                  Support: <a href="mailto:${safeContact}" style="color:#18181b;text-decoration:underline;">${safeContact}</a>
                 </p>
               </td>
             </tr>
@@ -465,7 +524,7 @@ function wrapEmailLayout(
 </html>`;
 }
 
-function buildItemsTableHtml(items: OrderEmailItem[]): string {
+function buildItemsTableHtml(items: OrderEmailItem[], assetBaseUrl: string): string {
   return items
     .map((item) => {
       const safeName = escapeHtml(item.name);
@@ -473,54 +532,67 @@ function buildItemsTableHtml(items: OrderEmailItem[]): string {
       const safeColor = item.color ? ` / ${escapeHtml(item.color)}` : '';
       const qty = Math.max(1, Number(item.quantity) || 1);
       const price = formatEgp(Number(item.price) * qty);
-      const imgUrl = safeHttpUrl(item.image);
+      const imgUrl = resolveEmailImageUrl(item.image, assetBaseUrl);
       const imgCell = imgUrl
-        ? `<img src="${escapeHtml(imgUrl)}" alt="${safeName}" width="52" height="68" style="display:block;width:52px;height:68px;object-fit:cover;border-radius:8px;border:1px solid #262626;" />`
-        : `<div style="width:52px;height:68px;background:#171717;border-radius:8px;border:1px solid #262626;"></div>`;
+        ? `<img src="${escapeHtml(imgUrl)}" alt="${safeName}" width="56" height="72" style="display:block;width:56px;height:72px;object-fit:cover;border-radius:8px;border:1px solid #e4e4e7;" />`
+        : `<div style="width:56px;height:72px;background:#f4f4f5;border-radius:8px;border:1px solid #e4e4e7;"></div>`;
 
       return `<tr>
-        <td style="padding:12px 0;border-bottom:1px solid #1c1c1c;width:64px;vertical-align:top;">${imgCell}</td>
-        <td style="padding:12px 12px;border-bottom:1px solid #1c1c1c;vertical-align:top;">
-          <div style="font-size:13px;font-weight:600;color:#ffffff;text-transform:uppercase;">${safeName}</div>
-          <div style="font-size:11px;font-family:monospace;color:#a3a3a3;margin-top:4px;">Size ${safeSize}${safeColor} · Qty ${qty}</div>
+        <td style="padding:12px 0;border-bottom:1px solid #e4e4e7;width:68px;vertical-align:top;">${imgCell}</td>
+        <td style="padding:12px 12px;border-bottom:1px solid #e4e4e7;vertical-align:top;">
+          <div style="font-size:14px;font-weight:600;color:#18181b;">${safeName}</div>
+          <div style="font-size:12px;color:#71717a;margin-top:4px;">Size ${safeSize}${safeColor} · Qty ${qty}</div>
         </td>
-        <td align="right" style="padding:12px 0;border-bottom:1px solid #1c1c1c;vertical-align:top;font-family:monospace;font-size:13px;color:#ffffff;white-space:nowrap;">${escapeHtml(price)}</td>
+        <td align="right" style="padding:12px 0;border-bottom:1px solid #e4e4e7;vertical-align:top;font-family:monospace;font-size:13px;font-weight:600;color:#18181b;white-space:nowrap;">${escapeHtml(price)}</td>
       </tr>`;
     })
     .join('');
 }
 
+function buildItemsPlainText(items: OrderEmailItem[]): string {
+  return items
+    .map((item) => {
+      const qty = Math.max(1, Number(item.quantity) || 1);
+      const color = item.color ? ` / ${item.color}` : '';
+      return `- ${item.name} (Size ${item.size}${color}, Qty ${qty}): ${formatEgp(Number(item.price) * qty)}`;
+    })
+    .join('\n');
+}
+
 function buildCustomerOrderEmail(
   payload: OrderEmailPayload,
   settings: GlobalSettings,
-  storeUrl: string
-): { subject: string; html: string } {
+  storeUrl: string,
+  assetBaseUrl: string,
+  replyEmail: string
+): { subject: string; html: string; text: string } {
   const shortId = payload.orderId.slice(-6).toUpperCase();
   const safeName = escapeHtml(payload.customerName);
   const safePhone = escapeHtml(payload.phone);
   const safeAddress = escapeHtml(payload.address);
   const totalFormatted = escapeHtml(formatEgp(payload.total));
+  const logoUrl = resolveEmailImageUrl(settings.logoUrl, assetBaseUrl, `${assetBaseUrl}/favicon-round.png`);
   const whatsappClean = settings.whatsapp.replace(/[^0-9]/g, '');
   const whatsappBtn = whatsappClean
-    ? `<a href="https://wa.me/${escapeHtml(whatsappClean)}?text=${encodeURIComponent(`Hello Aurora Support, checking on my order #${shortId}`)}" style="display:inline-block;padding:12px 22px;background-color:#25D366;color:#000000;font-size:11px;font-family:monospace;font-weight:700;text-transform:uppercase;letter-spacing:0.15em;text-decoration:none;border-radius:8px;margin-right:10px;">WhatsApp Support</a>`
+    ? `<a href="https://wa.me/${escapeHtml(whatsappClean)}?text=${encodeURIComponent(`Hello Aurora Support, checking on my order #${shortId}`)}" style="display:inline-block;padding:12px 20px;background-color:#16a34a;color:#ffffff;font-size:13px;font-weight:600;text-decoration:none;border-radius:8px;margin-right:10px;margin-bottom:8px;">WhatsApp Support</a>`
     : '';
 
   const bodyHtml = `
-    <h1 style="margin:0 0 8px 0;font-size:24px;font-weight:700;text-transform:uppercase;letter-spacing:-0.02em;color:#ffffff;">Order Received #${escapeHtml(shortId)}</h1>
-    <p style="margin:0 0 6px 0;font-size:14px;color:#d4d4d4;">Thank you, ${safeName}. Your Aurora order has been placed and is currently pending confirmation.</p>
-    <p style="margin:0 0 24px 0;font-size:13px;color:#a3a3a3;direction:rtl;text-align:right;">تم استلام طلبك بنجاح (#${escapeHtml(shortId)}) وسنتواصل معك قريباً لتأكيد الشحن والتوصيل.</p>
+    <h1 style="margin:0 0 10px 0;font-size:22px;font-weight:700;color:#18181b;">Order #${escapeHtml(shortId)} Confirmed</h1>
+    <p style="margin:0 0 8px 0;font-size:14px;color:#3f3f46;line-height:1.6;">Thank you, ${safeName}. Your Aurora order has been received and is pending confirmation.</p>
+    <p style="margin:0 0 22px 0;font-size:14px;color:#52525b;direction:rtl;text-align:right;line-height:1.6;">تم استلام طلبك بنجاح (#${escapeHtml(shortId)}) وسنتواصل معك قريباً لتأكيد الشحن والتوصيل.</p>
 
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:24px;">
-      ${buildItemsTableHtml(payload.items)}
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:22px;">
+      ${buildItemsTableHtml(payload.items, assetBaseUrl)}
       <tr>
-        <td colspan="2" style="padding:16px 0 0 0;font-size:12px;font-family:monospace;text-transform:uppercase;letter-spacing:0.15em;color:#a3a3a3;">Total</td>
-        <td align="right" style="padding:16px 0 0 0;font-size:18px;font-weight:700;font-family:monospace;color:#ffffff;">${totalFormatted}</td>
+        <td colspan="2" style="padding:14px 0 0 0;font-size:13px;font-weight:600;color:#52525b;">Total</td>
+        <td align="right" style="padding:14px 0 0 0;font-size:17px;font-weight:700;font-family:monospace;color:#18181b;">${totalFormatted}</td>
       </tr>
     </table>
 
-    <div style="background-color:#141414;border:1px solid #242424;border-radius:12px;padding:16px 20px;margin-bottom:24px;">
-      <div style="font-size:10px;font-family:monospace;text-transform:uppercase;letter-spacing:0.2em;color:#737373;margin-bottom:8px;">Delivery Details</div>
-      <div style="font-size:13px;color:#e5e5e5;line-height:1.6;">
+    <div style="background-color:#f4f4f5;border:1px solid #e4e4e7;border-radius:10px;padding:16px 18px;margin-bottom:22px;">
+      <div style="font-size:11px;font-family:monospace;text-transform:uppercase;letter-spacing:0.12em;color:#71717a;margin-bottom:8px;">Delivery Details</div>
+      <div style="font-size:13px;color:#27272a;line-height:1.6;">
         <strong>Phone:</strong> ${safePhone}<br />
         <strong>Address:</strong> ${safeAddress}
       </div>
@@ -528,91 +600,151 @@ function buildCustomerOrderEmail(
 
     <div>
       ${whatsappBtn}
-      <a href="${escapeHtml(storeUrl)}/shop" style="display:inline-block;padding:12px 22px;background-color:#ffffff;color:#000000;font-size:11px;font-family:monospace;font-weight:700;text-transform:uppercase;letter-spacing:0.15em;text-decoration:none;border-radius:8px;">Continue Shopping</a>
+      <a href="${escapeHtml(storeUrl)}/shop" style="display:inline-block;padding:12px 20px;background-color:#0a0a0a;color:#ffffff;font-size:13px;font-weight:600;text-decoration:none;border-radius:8px;">Visit Aurora Store</a>
     </div>
   `;
 
+  const text = [
+    `Aurora Brand - Order #${shortId} Confirmed`,
+    '',
+    `Thank you, ${payload.customerName}. Your order has been received and is pending confirmation.`,
+    `تم استلام طلبك بنجاح (#${shortId}) وسنتواصل معك قريباً لتأكيد الشحن والتوصيل.`,
+    '',
+    'Order Items:',
+    buildItemsPlainText(payload.items),
+    `Total: ${formatEgp(payload.total)}`,
+    '',
+    `Phone: ${payload.phone}`,
+    `Address: ${payload.address}`,
+    '',
+    `Store: ${storeUrl}`,
+    `Support: ${replyEmail}`,
+  ].join('\n');
+
   return {
-    subject: sanitizeHeaderValue(`Aurora Brand — Order Confirmed #${shortId}`),
-    html: wrapEmailLayout(`Order Confirmed #${shortId}`, `ORDER #${shortId}`, bodyHtml, storeUrl, settings.contactEmail),
+    subject: sanitizeHeaderValue(`Order #${shortId} Confirmed — Aurora Brand`),
+    html: wrapEmailLayout(
+      `Order #${shortId} Confirmed`,
+      `Order #${shortId}`,
+      `Your Aurora order #${shortId} (${formatEgp(payload.total)}) has been received.`,
+      bodyHtml,
+      storeUrl,
+      replyEmail,
+      logoUrl
+    ),
+    text,
   };
 }
 
 function buildAdminOrderEmail(
   payload: OrderEmailPayload,
   settings: GlobalSettings,
-  storeUrl: string
-): { subject: string; html: string } {
+  storeUrl: string,
+  assetBaseUrl: string,
+  replyEmail: string
+): { subject: string; html: string; text: string } {
   const shortId = payload.orderId.slice(-6).toUpperCase();
   const safeName = escapeHtml(payload.customerName);
   const safeEmail = escapeHtml(payload.email);
   const safePhone = escapeHtml(payload.phone);
   const safeAddress = escapeHtml(payload.address);
   const totalFormatted = escapeHtml(formatEgp(payload.total));
+  const logoUrl = resolveEmailImageUrl(settings.logoUrl, assetBaseUrl, `${assetBaseUrl}/favicon-round.png`);
 
   const bodyHtml = `
-    <div style="display:inline-block;padding:6px 12px;background-color:rgba(245,158,11,0.15);border:1px solid rgba(245,158,11,0.35);border-radius:999px;font-size:10px;font-family:monospace;text-transform:uppercase;letter-spacing:0.2em;color:#fbbf24;margin-bottom:16px;">New Order Alert</div>
-    <h1 style="margin:0 0 8px 0;font-size:24px;font-weight:700;text-transform:uppercase;color:#ffffff;">Order #${escapeHtml(shortId)} · ${totalFormatted}</h1>
-    <p style="margin:0 0 24px 0;font-size:13px;color:#a3a3a3;">A new customer order was just placed on Aurora Store.</p>
+    <h1 style="margin:0 0 8px 0;font-size:22px;font-weight:700;color:#18181b;">New Order #${escapeHtml(shortId)} · ${totalFormatted}</h1>
+    <p style="margin:0 0 20px 0;font-size:14px;color:#52525b;">A customer placed a new order on Aurora Brand.</p>
 
-    <div style="background-color:#141414;border:1px solid #242424;border-radius:12px;padding:18px 20px;margin-bottom:24px;">
-      <div style="font-size:10px;font-family:monospace;text-transform:uppercase;letter-spacing:0.2em;color:#737373;margin-bottom:10px;">Customer Information</div>
-      <div style="font-size:13px;color:#e5e5e5;line-height:1.8;">
+    <div style="background-color:#f4f4f5;border:1px solid #e4e4e7;border-radius:10px;padding:16px 18px;margin-bottom:22px;">
+      <div style="font-size:11px;font-family:monospace;text-transform:uppercase;letter-spacing:0.12em;color:#71717a;margin-bottom:8px;">Customer Information</div>
+      <div style="font-size:13px;color:#27272a;line-height:1.8;">
         <strong>Name:</strong> ${safeName}<br />
-        <strong>Phone:</strong> <a href="tel:${safePhone}" style="color:#ffffff;">${safePhone}</a><br />
-        <strong>Email:</strong> <a href="mailto:${safeEmail}" style="color:#ffffff;">${safeEmail}</a><br />
+        <strong>Phone:</strong> <a href="tel:${safePhone}" style="color:#18181b;">${safePhone}</a><br />
+        <strong>Email:</strong> <a href="mailto:${safeEmail}" style="color:#18181b;">${safeEmail}</a><br />
         <strong>Address:</strong> ${safeAddress}
       </div>
     </div>
 
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:24px;">
-      ${buildItemsTableHtml(payload.items)}
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:22px;">
+      ${buildItemsTableHtml(payload.items, assetBaseUrl)}
       <tr>
-        <td colspan="2" style="padding:16px 0 0 0;font-size:12px;font-family:monospace;text-transform:uppercase;letter-spacing:0.15em;color:#a3a3a3;">Order Total</td>
-        <td align="right" style="padding:16px 0 0 0;font-size:18px;font-weight:700;font-family:monospace;color:#34d399;">${totalFormatted}</td>
+        <td colspan="2" style="padding:14px 0 0 0;font-size:13px;font-weight:600;color:#52525b;">Order Total</td>
+        <td align="right" style="padding:14px 0 0 0;font-size:17px;font-weight:700;font-family:monospace;color:#15803d;">${totalFormatted}</td>
       </tr>
     </table>
 
-    <a href="${escapeHtml(storeUrl)}/admin/orders" style="display:inline-block;padding:14px 26px;background-color:#ffffff;color:#000000;font-size:11px;font-family:monospace;font-weight:700;text-transform:uppercase;letter-spacing:0.15em;text-decoration:none;border-radius:8px;">Open Admin Orders</a>
+    <a href="${escapeHtml(storeUrl)}/admin/orders" style="display:inline-block;padding:12px 22px;background-color:#0a0a0a;color:#ffffff;font-size:13px;font-weight:600;text-decoration:none;border-radius:8px;">Open Admin Orders</a>
   `;
 
+  const text = [
+    `New Order #${shortId} - ${formatEgp(payload.total)}`,
+    '',
+    `Customer: ${payload.customerName}`,
+    `Phone: ${payload.phone}`,
+    `Email: ${payload.email}`,
+    `Address: ${payload.address}`,
+    '',
+    'Items:',
+    buildItemsPlainText(payload.items),
+    `Order Total: ${formatEgp(payload.total)}`,
+    '',
+    `Manage Order: ${storeUrl}/admin/orders`,
+  ].join('\n');
+
   return {
-    subject: sanitizeHeaderValue(`New Aurora Order #${shortId} — ${formatEgp(payload.total)} (${payload.customerName})`),
-    html: wrapEmailLayout(`New Order #${shortId}`, 'ADMIN ALERT', bodyHtml, storeUrl, settings.contactEmail),
+    subject: sanitizeHeaderValue(`New Order #${shortId} (${formatEgp(payload.total)}) — ${payload.customerName}`),
+    html: wrapEmailLayout(
+      `New Order #${shortId}`,
+      'New Order',
+      `New order #${shortId} from ${payload.customerName} (${formatEgp(payload.total)}).`,
+      bodyHtml,
+      storeUrl,
+      replyEmail,
+      logoUrl
+    ),
+    text,
   };
 }
 
 function buildOrderStatusEmail(
   payload: OrderStatusPayload,
   settings: GlobalSettings,
-  storeUrl: string
-): { subject: string; html: string } {
+  storeUrl: string,
+  assetBaseUrl: string,
+  replyEmail: string
+): { subject: string; html: string; text: string } {
   const shortId = payload.orderId.slice(-6).toUpperCase();
-  const safeName = escapeHtml(payload.customerName || 'Valued Client');
-  const statusUpper = payload.status.toUpperCase();
+  const customerName = payload.customerName || 'Valued Client';
+  const safeName = escapeHtml(customerName);
+  const logoUrl = resolveEmailImageUrl(settings.logoUrl, assetBaseUrl, `${assetBaseUrl}/favicon-round.png`);
 
-  const statusCopy: Record<OrderStatusPayload['status'], { title: string; en: string; ar: string }> = {
+  const statusCopy: Record<OrderStatusPayload['status'], { label: string; title: string; en: string; ar: string }> = {
     pending: {
+      label: 'Pending',
       title: 'Order Pending Review',
-      en: 'Your order is waiting for confirmation.',
+      en: 'Your order is currently waiting for confirmation.',
       ar: 'طلبك قيد المراجعة وسيتم تأكيده قريباً.',
     },
     confirmed: {
+      label: 'Confirmed',
       title: 'Order Confirmed',
-      en: 'Great news — your Aurora order has been confirmed and is being prepared.',
+      en: 'Your Aurora order has been confirmed and is being prepared.',
       ar: 'تم تأكيد طلبك بنجاح وجاري تجهيزه للشحن.',
     },
     shipped: {
+      label: 'Shipped',
       title: 'Order On The Way',
       en: 'Your Aurora package has been shipped and is heading to your address.',
       ar: 'تم شحن طلبك وهو الآن في الطريق إليك.',
     },
     delivered: {
+      label: 'Delivered',
       title: 'Order Delivered',
       en: 'Your Aurora order has been marked as delivered. Enjoy your piece.',
       ar: 'تم تسليم طلبك بنجاح. نتمنى لك تجربة رائعة مع أورورا.',
     },
     cancelled: {
+      label: 'Cancelled',
       title: 'Order Cancelled',
       en: 'Your order has been cancelled. Reach out to us if you need any help.',
       ar: 'تم إلغاء الطلب. لو لديك أي استفسار تواصل معنا في أي وقت.',
@@ -622,65 +754,166 @@ function buildOrderStatusEmail(
   const copy = statusCopy[payload.status];
   const whatsappClean = settings.whatsapp.replace(/[^0-9]/g, '');
   const whatsappBtn = whatsappClean
-    ? `<a href="https://wa.me/${escapeHtml(whatsappClean)}?text=${encodeURIComponent(`Hello Aurora Support, question about order #${shortId}`)}" style="display:inline-block;padding:12px 22px;background-color:#25D366;color:#000000;font-size:11px;font-family:monospace;font-weight:700;text-transform:uppercase;letter-spacing:0.15em;text-decoration:none;border-radius:8px;margin-right:10px;">WhatsApp Support</a>`
+    ? `<a href="https://wa.me/${escapeHtml(whatsappClean)}?text=${encodeURIComponent(`Hello Aurora Support, question about order #${shortId}`)}" style="display:inline-block;padding:12px 20px;background-color:#16a34a;color:#ffffff;font-size:13px;font-weight:600;text-decoration:none;border-radius:8px;margin-right:10px;margin-bottom:8px;">WhatsApp Support</a>`
     : '';
 
   const bodyHtml = `
-    <div style="display:inline-block;padding:6px 12px;background-color:#171717;border:1px solid #333333;border-radius:999px;font-size:10px;font-family:monospace;text-transform:uppercase;letter-spacing:0.2em;color:#ffffff;margin-bottom:16px;">Status: ${escapeHtml(statusUpper)}</div>
-    <h1 style="margin:0 0 10px 0;font-size:24px;font-weight:700;text-transform:uppercase;color:#ffffff;">${escapeHtml(copy.title)} #${escapeHtml(shortId)}</h1>
-    <p style="margin:0 0 8px 0;font-size:14px;color:#d4d4d4;">Hello ${safeName}, ${escapeHtml(copy.en)}</p>
-    <p style="margin:0 0 24px 0;font-size:13px;color:#a3a3a3;direction:rtl;text-align:right;">${escapeHtml(copy.ar)}</p>
-    ${typeof payload.total === 'number' ? `<p style="margin:0 0 24px 0;font-size:13px;font-family:monospace;color:#a3a3a3;">Order Total: <strong style="color:#ffffff;">${escapeHtml(formatEgp(payload.total))}</strong></p>` : ''}
+    <p style="margin:0 0 8px 0;font-size:12px;font-family:monospace;text-transform:uppercase;letter-spacing:0.12em;color:#71717a;">Status: ${escapeHtml(copy.label)}</p>
+    <h1 style="margin:0 0 12px 0;font-size:22px;font-weight:700;color:#18181b;">${escapeHtml(copy.title)} · #${escapeHtml(shortId)}</h1>
+    <p style="margin:0 0 8px 0;font-size:14px;color:#3f3f46;line-height:1.6;">Hello ${safeName}, ${escapeHtml(copy.en)}</p>
+    <p style="margin:0 0 20px 0;font-size:14px;color:#52525b;direction:rtl;text-align:right;line-height:1.6;">${escapeHtml(copy.ar)}</p>
+    ${typeof payload.total === 'number' ? `<p style="margin:0 0 22px 0;font-size:13px;font-family:monospace;color:#52525b;">Order Total: <strong style="color:#18181b;">${escapeHtml(formatEgp(payload.total))}</strong></p>` : ''}
     <div>
       ${whatsappBtn}
-      <a href="${escapeHtml(storeUrl)}/profile" style="display:inline-block;padding:12px 22px;background-color:#ffffff;color:#000000;font-size:11px;font-family:monospace;font-weight:700;text-transform:uppercase;letter-spacing:0.15em;text-decoration:none;border-radius:8px;">View Order History</a>
+      <a href="${escapeHtml(storeUrl)}/profile" style="display:inline-block;padding:12px 20px;background-color:#0a0a0a;color:#ffffff;font-size:13px;font-weight:600;text-decoration:none;border-radius:8px;">View Order History</a>
     </div>
   `;
 
+  const text = [
+    `Aurora Brand - Order #${shortId}: ${copy.title}`,
+    '',
+    `Hello ${customerName}, ${copy.en}`,
+    copy.ar,
+    typeof payload.total === 'number' ? `Order Total: ${formatEgp(payload.total)}` : '',
+    '',
+    `View Order History: ${storeUrl}/profile`,
+    `Support: ${replyEmail}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
   return {
-    subject: sanitizeHeaderValue(`Aurora Order #${shortId} — ${copy.title}`),
-    html: wrapEmailLayout(`Order #${shortId} ${statusUpper}`, `ORDER #${shortId}`, bodyHtml, storeUrl, settings.contactEmail),
+    subject: sanitizeHeaderValue(`Order #${shortId} Update: ${copy.title} — Aurora Brand`),
+    html: wrapEmailLayout(
+      `Order #${shortId} ${copy.label}`,
+      `Order #${shortId}`,
+      `${copy.title} for your Aurora order #${shortId}.`,
+      bodyHtml,
+      storeUrl,
+      replyEmail,
+      logoUrl
+    ),
+    text,
   };
 }
 
 function buildNewDropEmail(
   payload: NewDropPayload,
   settings: GlobalSettings,
-  storeUrl: string
-): { subject: string; html: string } {
+  storeUrl: string,
+  assetBaseUrl: string,
+  replyEmail: string
+): { subject: string; html: string; text: string } {
   const { product } = payload;
   const safeName = escapeHtml(product.name);
   const safeCategory = escapeHtml(product.category);
-  const safeDesc = escapeHtml(product.description || 'Limited architectural streetwear release now live on Aurora.');
+  const desc = product.description || 'Limited architectural streetwear release now available at Aurora Brand.';
+  const safeDesc = escapeHtml(desc);
   const safeProductUrl = `${escapeHtml(storeUrl)}/product/${encodeURIComponent(product.id)}`;
-  const imgUrl = safeHttpUrl(product.image);
+  const imgUrl = resolveEmailImageUrl(product.image, assetBaseUrl);
+  const logoUrl = resolveEmailImageUrl(settings.logoUrl, assetBaseUrl, `${assetBaseUrl}/favicon-round.png`);
   const priceText = escapeHtml(formatEgp(product.price));
   const oldPriceHtml =
     typeof product.originalPrice === 'number' && product.originalPrice > product.price
-      ? `<span style="font-size:14px;color:#737373;text-decoration:line-through;margin-left:10px;">${escapeHtml(formatEgp(product.originalPrice))}</span>`
+      ? `<span style="font-size:14px;color:#71717a;text-decoration:line-through;margin-left:10px;">${escapeHtml(formatEgp(product.originalPrice))}</span>`
       : '';
 
   const imageBlock = imgUrl
-    ? `<a href="${safeProductUrl}" style="display:block;margin-bottom:24px;border-radius:12px;overflow:hidden;border:1px solid #262626;">
+    ? `<a href="${safeProductUrl}" style="display:block;margin-bottom:20px;border-radius:10px;overflow:hidden;border:1px solid #e4e4e7;">
         <img src="${escapeHtml(imgUrl)}" alt="${safeName}" style="display:block;width:100%;max-height:420px;object-fit:cover;" />
       </a>`
     : '';
 
   const bodyHtml = `
-    <div style="display:inline-block;padding:6px 12px;background-color:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.3);border-radius:999px;font-size:10px;font-family:monospace;text-transform:uppercase;letter-spacing:0.2em;color:#34d399;margin-bottom:16px;">New Drop · ${safeCategory}</div>
-    <h1 style="margin:0 0 8px 0;font-size:28px;font-weight:800;text-transform:uppercase;letter-spacing:-0.02em;color:#ffffff;">${safeName}</h1>
-    <p style="margin:0 0 18px 0;font-size:13px;color:#a3a3a3;direction:rtl;text-align:right;">قطعة جديدة متاحة الآن في متجر أورورا — اطلبها قبل نفاد الكمية.</p>
+    <p style="margin:0 0 8px 0;font-size:12px;font-family:monospace;text-transform:uppercase;letter-spacing:0.12em;color:#71717a;">New Arrival · ${safeCategory}</p>
+    <h1 style="margin:0 0 10px 0;font-size:24px;font-weight:700;color:#18181b;">${safeName}</h1>
+    <p style="margin:0 0 18px 0;font-size:14px;color:#52525b;direction:rtl;text-align:right;line-height:1.6;">قطعة جديدة متاحة الآن في متجر أورورا — اطلبها قبل نفاد الكمية.</p>
     ${imageBlock}
-    <p style="margin:0 0 18px 0;font-size:14px;color:#d4d4d4;line-height:1.6;">${safeDesc}</p>
-    <div style="margin:0 0 26px 0;font-size:20px;font-weight:700;font-family:monospace;color:#ffffff;">
+    <p style="margin:0 0 16px 0;font-size:14px;color:#3f3f46;line-height:1.6;">${safeDesc}</p>
+    <div style="margin:0 0 22px 0;font-size:19px;font-weight:700;font-family:monospace;color:#18181b;">
       ${priceText}${oldPriceHtml}
     </div>
-    <a href="${safeProductUrl}" style="display:inline-block;padding:14px 30px;background-color:#ffffff;color:#000000;font-size:11px;font-family:monospace;font-weight:700;text-transform:uppercase;letter-spacing:0.2em;text-decoration:none;border-radius:8px;">Shop This Piece</a>
+    <a href="${safeProductUrl}" style="display:inline-block;padding:12px 24px;background-color:#0a0a0a;color:#ffffff;font-size:13px;font-weight:600;text-decoration:none;border-radius:8px;">View Piece</a>
   `;
 
+  const text = [
+    `Aurora Brand - New Arrival: ${product.name}`,
+    `Category: ${product.category}`,
+    `Price: ${formatEgp(product.price)}`,
+    '',
+    desc,
+    'قطعة جديدة متاحة الآن في متجر أورورا — اطلبها قبل نفاد الكمية.',
+    '',
+    `View Piece: ${storeUrl}/product/${encodeURIComponent(product.id)}`,
+    `To unsubscribe, reply to ${replyEmail} with subject "Unsubscribe".`,
+  ].join('\n');
+
   return {
-    subject: sanitizeHeaderValue(`NEW DROP: ${product.name} | Aurora Brand`),
-    html: wrapEmailLayout(`New Drop: ${product.name}`, 'NEW ARRIVAL', bodyHtml, storeUrl, settings.contactEmail),
+    subject: sanitizeHeaderValue(`New Arrival: ${product.name} — Aurora Brand`),
+    html: wrapEmailLayout(
+      `New Arrival: ${product.name}`,
+      'New Arrival',
+      `${product.name} is now available at Aurora Brand for ${formatEgp(product.price)}.`,
+      bodyHtml,
+      storeUrl,
+      replyEmail,
+      logoUrl,
+      `You received this update because you subscribed or ordered from Aurora Brand. Reply to ${replyEmail} with "Unsubscribe" to opt out.`
+    ),
+    text,
+  };
+}
+
+function buildTestEmail(
+  recipients: string[],
+  settings: GlobalSettings,
+  storeUrl: string,
+  assetBaseUrl: string,
+  replyEmail: string
+): { subject: string; html: string; text: string } {
+  const logoUrl = resolveEmailImageUrl(settings.logoUrl, assetBaseUrl, `${assetBaseUrl}/favicon-round.png`);
+  const showcaseImageUrl = resolveEmailImageUrl(
+    settings.logoUrl || '/assets/aistudio/ze1ck8ohlzvjey794k7h_1c57d93f.jpg',
+    assetBaseUrl,
+    `${assetBaseUrl}/assets/aistudio/ze1ck8ohlzvjey794k7h_1c57d93f.jpg`
+  );
+
+  const bodyHtml = `
+    <h1 style="margin:0 0 10px 0;font-size:22px;font-weight:700;color:#18181b;">Email Notifications Verified</h1>
+    <p style="margin:0 0 8px 0;font-size:14px;color:#3f3f46;line-height:1.6;">Your Aurora Brand notification service is active and properly formatting brand images, order alerts, and customer updates.</p>
+    <p style="margin:0 0 20px 0;font-size:14px;color:#52525b;direction:rtl;text-align:right;line-height:1.6;">خدمة إرسال الإيميلات تعمل الآن بالصور الرسمية وتنسيق المتجر.</p>
+
+    <div style="margin-bottom:20px;border:1px solid #e4e4e7;border-radius:10px;overflow:hidden;background-color:#0a0a0a;">
+      <img src="${escapeHtml(showcaseImageUrl)}" alt="Aurora Brand" style="display:block;width:100%;max-height:260px;object-fit:contain;background-color:#0a0a0a;" />
+    </div>
+
+    <div style="background-color:#f4f4f5;border:1px solid #e4e4e7;border-radius:10px;padding:14px 16px;font-size:12px;font-family:monospace;color:#3f3f46;">
+      Admin notification list (${recipients.length}): ${escapeHtml(recipients.join(', '))}
+    </div>
+  `;
+
+  const text = [
+    'Aurora Brand - Email Notifications Verified',
+    '',
+    'Your Aurora Brand notification service is active and properly formatting brand images, order alerts, and customer updates.',
+    'خدمة إرسال الإيميلات تعمل الآن بالصور الرسمية وتنسيق المتجر.',
+    '',
+    `Admin recipients (${recipients.length}): ${recipients.join(', ')}`,
+    `Store: ${storeUrl}`,
+  ].join('\n');
+
+  return {
+    subject: sanitizeHeaderValue('Aurora Brand — Email Notifications Verified'),
+    html: wrapEmailLayout(
+      'Email Notifications Verified',
+      'Verified',
+      'Your Aurora Brand email notifications and brand logo preview are active.',
+      bodyHtml,
+      storeUrl,
+      replyEmail,
+      logoUrl
+    ),
+    text,
   };
 }
 
@@ -696,7 +929,9 @@ export async function handleSendEmailRequest(
   const body = rawBody as Partial<EmailRequestPayload>;
   const settings = await fetchGlobalSettings();
   const storeUrl = getStoreUrl(originHeader);
+  const assetBaseUrl = getPublicAssetBaseUrl(storeUrl);
   const smtp = getSmtpConfig();
+  const replyEmail = resolveReplyToEmail(settings.contactEmail, smtp.user);
   const transporter = createTransporter();
 
   const allAdminRecipients = deduplicateEmails([
@@ -739,15 +974,16 @@ export async function handleSendEmailRequest(
 
     const payload = body as OrderEmailPayload;
     const fromHeader = `"${smtp.fromName}" <${smtp.user}>`;
-    const customerMail = buildCustomerOrderEmail(payload, settings, storeUrl);
-    const adminMail = buildAdminOrderEmail(payload, settings, storeUrl);
+    const customerMail = buildCustomerOrderEmail(payload, settings, storeUrl, assetBaseUrl, replyEmail);
+    const adminMail = buildAdminOrderEmail(payload, settings, storeUrl, assetBaseUrl, replyEmail);
 
     const results = await Promise.allSettled([
       transporter.sendMail({
         from: fromHeader,
         to: payload.email.trim().toLowerCase(),
-        replyTo: isValidEmail(settings.contactEmail) ? settings.contactEmail : smtp.user,
+        replyTo: replyEmail,
         subject: customerMail.subject,
+        text: customerMail.text,
         html: customerMail.html,
       }),
       allAdminRecipients.length > 0
@@ -756,6 +992,7 @@ export async function handleSendEmailRequest(
             to: allAdminRecipients,
             replyTo: payload.email.trim().toLowerCase(),
             subject: adminMail.subject,
+            text: adminMail.text,
             html: adminMail.html,
           })
         : Promise.resolve(null),
@@ -805,20 +1042,15 @@ export async function handleSendEmailRequest(
 
   if (body.type === 'test') {
     const recipients = deduplicateEmails([authCheck.email, ...allAdminRecipients]);
+    const testMail = buildTestEmail(recipients, settings, storeUrl, assetBaseUrl, replyEmail);
     try {
       await transporter.sendMail({
         from: fromHeader,
         to: recipients,
-        subject: 'Aurora Brand — Email System Active',
-        html: wrapEmailLayout(
-          'Email System Active',
-          'SYSTEM CHECK',
-          `<h1 style="margin:0 0 12px 0;font-size:22px;color:#ffffff;">Email System Connected</h1>
-           <p style="margin:0 0 12px 0;font-size:14px;color:#d4d4d4;">Your Aurora email notifications are configured and active.</p>
-           <p style="margin:0;font-size:12px;font-family:monospace;color:#a3a3a3;">Active admin recipients (${recipients.length}): ${escapeHtml(recipients.join(', '))}</p>`,
-          storeUrl,
-          settings.contactEmail
-        ),
+        replyTo: replyEmail,
+        subject: testMail.subject,
+        text: testMail.text,
+        html: testMail.html,
       });
 
       return {
@@ -859,13 +1091,14 @@ export async function handleSendEmailRequest(
       return { status: 400, body: { ok: false, error: 'Invalid order status payload.' } };
     }
 
-    const statusMail = buildOrderStatusEmail(body as OrderStatusPayload, settings, storeUrl);
+    const statusMail = buildOrderStatusEmail(body as OrderStatusPayload, settings, storeUrl, assetBaseUrl, replyEmail);
     try {
       await transporter.sendMail({
         from: fromHeader,
         to: body.email.trim().toLowerCase(),
-        replyTo: isValidEmail(settings.contactEmail) ? settings.contactEmail : smtp.user,
+        replyTo: replyEmail,
         subject: statusMail.subject,
+        text: statusMail.text,
         html: statusMail.html,
       });
 
@@ -909,7 +1142,7 @@ export async function handleSendEmailRequest(
       };
     }
 
-    const dropMail = buildNewDropEmail(body as NewDropPayload, settings, storeUrl);
+    const dropMail = buildNewDropEmail(body as NewDropPayload, settings, storeUrl, assetBaseUrl, replyEmail);
     const batchSize = 45;
     let sentCount = 0;
 
@@ -920,9 +1153,13 @@ export async function handleSendEmailRequest(
           from: fromHeader,
           to: smtp.user,
           bcc: batch,
-          replyTo: isValidEmail(settings.contactEmail) ? settings.contactEmail : smtp.user,
+          replyTo: replyEmail,
           subject: dropMail.subject,
+          text: dropMail.text,
           html: dropMail.html,
+          headers: {
+            'List-Unsubscribe': `<mailto:${replyEmail}?subject=Unsubscribe>`,
+          },
         });
         sentCount += batch.length;
       }

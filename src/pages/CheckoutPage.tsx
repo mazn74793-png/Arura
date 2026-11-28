@@ -141,6 +141,11 @@ export default function CheckoutPage() {
               <p className="text-[10px] font-mono text-neutral-400 uppercase tracking-widest leading-relaxed">
                 Your order has been received. We will contact you shortly to confirm delivery.
               </p>
+              {form.email.trim() && (
+                <p className="text-[10px] font-mono text-neutral-500 leading-relaxed">
+                  Confirmation email sent to <span className="text-neutral-300">{form.email.trim()}</span> (check Spam/Promotions if not in Inbox).
+                </p>
+              )}
             </div>
             {orderId && (
               <button
