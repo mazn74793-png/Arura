@@ -2,7 +2,7 @@ import express from 'express';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import { createServer as createViteServer } from 'vite';
-import { getEmailStatus, handleSendEmailRequest } from './api/_emailService.ts';
+import { getEmailStatus, handleSendEmailRequest } from './api/send-email.ts';
 
 dotenv.config();
 

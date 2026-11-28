@@ -1,39 +1,994 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { getEmailStatus, handleSendEmailRequest } from './_emailService.ts';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import nodemailer from 'nodemailer';
 
-interface VercelRequest extends IncomingMessage {
+const SUPER_ADMIN_EMAIL = 'motaem23y@gmail.com';
+const DEFAULT_STORE_URL = 'https://arura-two.vercel.app';
+const DEFAULT_PROJECT_ID = 'gen-lang-client-0718498234';
+const DEFAULT_DATABASE_ID = 'ai-studio-9b258689-ba6a-4f1c-8b1b-874b0ddcab95';
+const GOOGLE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+
+interface FirebaseIds {
+  projectId: string;
+  firestoreDatabaseId: string;
+}
+
+export interface OrderEmailItem {
+  productId?: string;
+  name: string;
+  price: number;
+  size: string;
+  color?: string;
+  quantity: number;
+  image?: string;
+}
+
+export interface OrderEmailPayload {
+  type: 'order';
+  orderId: string;
+  customerName: string;
+  email: string;
+  phone: string;
+  address: string;
+  items: OrderEmailItem[];
+  total: number;
+}
+
+export interface OrderStatusPayload {
+  type: 'order_status';
+  orderId: string;
+  customerName: string;
+  email: string;
+  status: 'pending' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled';
+  total?: number;
+}
+
+export interface NewDropPayload {
+  type: 'new_drop';
+  product: {
+    id: string;
+    name: string;
+    price: number;
+    originalPrice?: number | null;
+    category: string;
+    description?: string;
+    image?: string;
+  };
+}
+
+export interface TestEmailPayload {
+  type: 'test';
+}
+
+export type EmailRequestPayload =
+  | OrderEmailPayload
+  | OrderStatusPayload
+  | NewDropPayload
+  | TestEmailPayload;
+
+export interface ServiceResponse {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+interface GlobalSettings {
+  adminEmails: string[];
+  automationEmail: string;
+  contactEmail: string;
+  whatsapp: string;
+  logoUrl: string;
+}
+
+interface VercelIncomingMessage extends IncomingMessage {
   body?: unknown;
 }
 
-interface VercelResponse extends ServerResponse {
-  status(code: number): VercelResponse;
-  json(body: unknown): void;
+let cachedFirebaseIds: FirebaseIds | null = null;
+let cachedCerts: { keys: Record<string, string>; expiresAt: number } | null = null;
+
+function getFirebaseIds(): FirebaseIds {
+  if (cachedFirebaseIds) return cachedFirebaseIds;
+
+  const candidatePaths = [
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../firebase-applet-config.json'),
+  ];
+
+  for (const configPath of candidatePaths) {
+    try {
+      if (fs.existsSync(configPath)) {
+        const raw = fs.readFileSync(configPath, 'utf8');
+        const parsed = JSON.parse(raw) as Partial<FirebaseIds>;
+        if (parsed.projectId && parsed.firestoreDatabaseId) {
+          cachedFirebaseIds = {
+            projectId: parsed.projectId,
+            firestoreDatabaseId: parsed.firestoreDatabaseId,
+          };
+          return cachedFirebaseIds;
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+
+  cachedFirebaseIds = {
+    projectId: process.env.FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID,
+    firestoreDatabaseId: process.env.FIRESTORE_DATABASE_ID || DEFAULT_DATABASE_ID,
+  };
+  return cachedFirebaseIds;
 }
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
-  if (req.method === 'GET') {
-    res.status(200).json(getEmailStatus());
-    return;
-  }
+function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
-  if (req.method !== 'POST') {
-    res.status(405).json({ ok: false, error: 'Method not allowed.' });
-    return;
+function safeHttpUrl(url: unknown, fallback = ''): string {
+  if (typeof url !== 'string') return fallback;
+  const trimmed = url.trim();
+  if (!trimmed) return fallback;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    return fallback;
   }
+  return fallback;
+}
+
+function sanitizeHeaderValue(value: string): string {
+  return value.replace(/[\r\n]+/g, ' ').trim();
+}
+
+function isValidEmail(email: unknown): email is string {
+  if (typeof email !== 'string') return false;
+  const clean = email.trim();
+  if (clean.length < 5 || clean.length > 160) return false;
+  if (/[\r\n\s]/.test(clean)) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean);
+}
+
+function deduplicateEmails(emails: Array<string | undefined | null>): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of emails) {
+    if (!isValidEmail(raw)) continue;
+    const lower = raw.trim().toLowerCase();
+    if (!seen.has(lower)) {
+      seen.add(lower);
+      result.push(lower);
+    }
+  }
+  return result;
+}
+
+function formatEgp(amount: number): string {
+  const safeAmount = Number.isFinite(amount) ? amount : 0;
+  return `EGP ${safeAmount.toLocaleString('en-US')}`;
+}
+
+function getStoreUrl(originHeader?: string): string {
+  const safeOrigin = safeHttpUrl(originHeader);
+  if (safeOrigin && !safeOrigin.includes('localhost') && !safeOrigin.includes('127.0.0.1')) {
+    return safeOrigin.replace(/\/$/, '');
+  }
+  return DEFAULT_STORE_URL;
+}
+
+function getSmtpConfig() {
+  const user = (process.env.SMTP_USER || '').trim();
+  const pass = (process.env.SMTP_PASS || '').replace(/\s+/g, '').trim();
+  const host = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
+  const port = Number(process.env.SMTP_PORT || '465') || 465;
+  const fromName = sanitizeHeaderValue(process.env.SMTP_FROM_NAME || 'Aurora Brand');
+  return { user, pass, host, port, fromName };
+}
+
+export function getEmailStatus() {
+  const { user, pass, host } = getSmtpConfig();
+  const configured = Boolean(user && pass);
+  const provider = !configured ? 'none' : host.includes('gmail') ? 'gmail' : 'custom-smtp';
+  return { configured, provider, senderConfigured: Boolean(user) };
+}
+
+function createTransporter() {
+  const { user, pass, host, port } = getSmtpConfig();
+  if (!user || !pass) return null;
+  return nodemailer.createTransport({
+    host,
+    port,
+    secure: port === 465,
+    auth: { user, pass },
+  });
+}
+
+function extractStringField(field: Record<string, unknown> | undefined): string {
+  if (!field) return '';
+  return typeof field.stringValue === 'string' ? field.stringValue : '';
+}
+
+function extractStringArrayField(field: Record<string, unknown> | undefined): string[] {
+  if (!field) return [];
+  const arrayValue = field.arrayValue as { values?: Array<Record<string, unknown>> } | undefined;
+  if (!arrayValue || !Array.isArray(arrayValue.values)) return [];
+  return arrayValue.values
+    .map((v) => (typeof v.stringValue === 'string' ? v.stringValue : ''))
+    .filter(Boolean);
+}
+
+async function fetchGlobalSettings(): Promise<GlobalSettings> {
+  const fallback: GlobalSettings = {
+    adminEmails: [],
+    automationEmail: '',
+    contactEmail: 'concierge@aurora.studio',
+    whatsapp: '',
+    logoUrl: '',
+  };
 
   try {
-    let parsedBody = req.body;
-    if (typeof parsedBody === 'string') {
-      parsedBody = JSON.parse(parsedBody);
+    const cfg = getFirebaseIds();
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.firestoreDatabaseId)}/documents/settings/global`;
+    const res = await fetch(url);
+    if (!res.ok) return fallback;
+    const doc = (await res.json()) as { fields?: Record<string, Record<string, unknown>> };
+    const fields = doc.fields || {};
+    const socialMap =
+      (fields.socialLinks?.mapValue as { fields?: Record<string, Record<string, unknown>> } | undefined)
+        ?.fields || {};
+
+    return {
+      adminEmails: extractStringArrayField(fields.adminEmails),
+      automationEmail: extractStringField(fields.automationEmail),
+      contactEmail: extractStringField(fields.contactEmail) || fallback.contactEmail,
+      whatsapp: extractStringField(socialMap.whatsapp),
+      logoUrl: extractStringField(fields.logoUrl),
+    };
+  } catch (err) {
+    console.error('Failed to read global settings for email:', err);
+    return fallback;
+  }
+}
+
+function decodeBase64Url(input: string): Buffer {
+  const normalized = input.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (normalized.length % 4)) % 4;
+  return Buffer.from(normalized + '='.repeat(padLen), 'base64');
+}
+
+async function fetchGooglePublicCerts(): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (cachedCerts && cachedCerts.expiresAt > now) {
+    return cachedCerts.keys;
+  }
+
+  const res = await fetch(GOOGLE_CERTS_URL);
+  if (!res.ok) {
+    throw new Error('Failed to load Google public certificates.');
+  }
+  const keys = (await res.json()) as Record<string, string>;
+  const cacheControl = res.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/);
+  const maxAgeMs = maxAgeMatch ? Number(maxAgeMatch[1]) * 1000 : 3600 * 1000;
+  cachedCerts = { keys, expiresAt: now + maxAgeMs };
+  return keys;
+}
+
+async function verifyFirebaseIdToken(idToken: string, projectId: string): Promise<{ uid: string; email: string; emailVerified: boolean } | null> {
+  const parts = idToken.split('.');
+  if (parts.length !== 3) return null;
+
+  const [headerB64, payloadB64, sigB64] = parts;
+  let header: { alg?: string; kid?: string };
+  let payload: {
+    aud?: string;
+    iss?: string;
+    sub?: string;
+    exp?: number;
+    iat?: number;
+    email?: string;
+    email_verified?: boolean;
+  };
+
+  try {
+    header = JSON.parse(decodeBase64Url(headerB64).toString('utf8'));
+    payload = JSON.parse(decodeBase64Url(payloadB64).toString('utf8'));
+  } catch {
+    return null;
+  }
+
+  if (header.alg !== 'RS256' || !header.kid) return null;
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (
+    payload.aud !== projectId ||
+    payload.iss !== `https://securetoken.google.com/${projectId}` ||
+    typeof payload.sub !== 'string' ||
+    !payload.sub ||
+    typeof payload.exp !== 'number' ||
+    payload.exp <= nowSec ||
+    typeof payload.iat !== 'number' ||
+    payload.iat > nowSec + 300
+  ) {
+    return null;
+  }
+
+  const certs = await fetchGooglePublicCerts();
+  const certPem = certs[header.kid];
+  if (!certPem) return null;
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const signatureValid = verifier.verify(certPem, decodeBase64Url(sigB64));
+  if (!signatureValid) return null;
+
+  if (!payload.email) return null;
+  return {
+    uid: payload.sub,
+    email: payload.email.trim().toLowerCase(),
+    emailVerified: Boolean(payload.email_verified),
+  };
+}
+
+async function verifyAdminCaller(
+  authHeader: string | undefined,
+  settings: GlobalSettings
+): Promise<{ ok: true; email: string; idToken: string } | { ok: false; status: number; error: string }> {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return { ok: false, status: 401, error: 'Missing authorization token.' };
+  }
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken || idToken.length > 4096) {
+    return { ok: false, status: 401, error: 'Invalid authorization token.' };
+  }
+
+  const cfg = getFirebaseIds();
+  const decoded = await verifyFirebaseIdToken(idToken, cfg.projectId);
+  if (!decoded || !decoded.emailVerified) {
+    return { ok: false, status: 401, error: 'Invalid or expired admin session.' };
+  }
+
+  const callerEmail = decoded.email;
+  const inSettingsAdmins = settings.adminEmails.some((e) => e.trim().toLowerCase() === callerEmail);
+  let isAdminRole = callerEmail === SUPER_ADMIN_EMAIL || inSettingsAdmins;
+
+  if (!isAdminRole) {
+    const userDocUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.firestoreDatabaseId)}/documents/users/${encodeURIComponent(decoded.uid)}`;
+    const userRes = await fetch(userDocUrl, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (userRes.ok) {
+      const userDoc = (await userRes.json()) as { fields?: Record<string, Record<string, unknown>> };
+      if (extractStringField(userDoc.fields?.role) === 'admin') {
+        isAdminRole = true;
+      }
+    }
+  }
+
+  if (!isAdminRole) {
+    return { ok: false, status: 403, error: 'Admin permissions required.' };
+  }
+
+  return { ok: true, email: callerEmail, idToken };
+}
+
+async function listCollectionEmails(collectionName: 'subscribers' | 'users', idToken: string): Promise<string[]> {
+  const cfg = getFirebaseIds();
+  const emails: string[] = [];
+  let pageToken = '';
+
+  for (let page = 0; page < 10; page += 1) {
+    const params = new URLSearchParams({ pageSize: '200' });
+    if (pageToken) params.set('pageToken', pageToken);
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.firestoreDatabaseId)}/documents/${collectionName}?${params.toString()}`;
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (!res.ok) break;
+    const data = (await res.json()) as {
+      documents?: Array<{ fields?: Record<string, Record<string, unknown>> }>;
+      nextPageToken?: string;
+    };
+    for (const doc of data.documents || []) {
+      const email = extractStringField(doc.fields?.email);
+      if (isValidEmail(email)) emails.push(email);
+    }
+    if (!data.nextPageToken) break;
+    pageToken = data.nextPageToken;
+  }
+
+  return emails;
+}
+
+function wrapEmailLayout(
+  title: string,
+  badge: string,
+  bodyHtml: string,
+  storeUrl: string,
+  contactEmail: string
+): string {
+  const safeStore = escapeHtml(storeUrl);
+  const safeContact = escapeHtml(contactEmail);
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>${escapeHtml(title)}</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#050505;color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#050505;padding:32px 16px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#0d0d0d;border:1px solid #222222;border-radius:16px;overflow:hidden;">
+            <tr>
+              <td style="padding:28px 32px;border-bottom:1px solid #1e1e1e;background-color:#000000;">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                  <tr>
+                    <td style="font-size:24px;font-weight:800;letter-spacing:-0.04em;color:#ffffff;">AURORA</td>
+                    <td align="right" style="font-size:10px;font-family:monospace;letter-spacing:0.22em;text-transform:uppercase;color:#a3a3a3;">${escapeHtml(badge)}</td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:32px;">
+                ${bodyHtml}
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:24px 32px;border-top:1px solid #1e1e1e;background-color:#080808;font-size:11px;color:#737373;line-height:1.6;">
+                <p style="margin:0 0 8px 0;">AURORA BRAND • Minimalist Streetwear</p>
+                <p style="margin:0;">
+                  Store: <a href="${safeStore}" style="color:#d4d4d4;text-decoration:none;">${safeStore}</a>
+                  &nbsp;|&nbsp;
+                  Support: <a href="mailto:${safeContact}" style="color:#d4d4d4;text-decoration:none;">${safeContact}</a>
+                </p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+}
+
+function buildItemsTableHtml(items: OrderEmailItem[]): string {
+  return items
+    .map((item) => {
+      const safeName = escapeHtml(item.name);
+      const safeSize = escapeHtml(item.size);
+      const safeColor = item.color ? ` / ${escapeHtml(item.color)}` : '';
+      const qty = Math.max(1, Number(item.quantity) || 1);
+      const price = formatEgp(Number(item.price) * qty);
+      const imgUrl = safeHttpUrl(item.image);
+      const imgCell = imgUrl
+        ? `<img src="${escapeHtml(imgUrl)}" alt="${safeName}" width="52" height="68" style="display:block;width:52px;height:68px;object-fit:cover;border-radius:8px;border:1px solid #262626;" />`
+        : `<div style="width:52px;height:68px;background:#171717;border-radius:8px;border:1px solid #262626;"></div>`;
+
+      return `<tr>
+        <td style="padding:12px 0;border-bottom:1px solid #1c1c1c;width:64px;vertical-align:top;">${imgCell}</td>
+        <td style="padding:12px 12px;border-bottom:1px solid #1c1c1c;vertical-align:top;">
+          <div style="font-size:13px;font-weight:600;color:#ffffff;text-transform:uppercase;">${safeName}</div>
+          <div style="font-size:11px;font-family:monospace;color:#a3a3a3;margin-top:4px;">Size ${safeSize}${safeColor} · Qty ${qty}</div>
+        </td>
+        <td align="right" style="padding:12px 0;border-bottom:1px solid #1c1c1c;vertical-align:top;font-family:monospace;font-size:13px;color:#ffffff;white-space:nowrap;">${escapeHtml(price)}</td>
+      </tr>`;
+    })
+    .join('');
+}
+
+function buildCustomerOrderEmail(
+  payload: OrderEmailPayload,
+  settings: GlobalSettings,
+  storeUrl: string
+): { subject: string; html: string } {
+  const shortId = payload.orderId.slice(-6).toUpperCase();
+  const safeName = escapeHtml(payload.customerName);
+  const safePhone = escapeHtml(payload.phone);
+  const safeAddress = escapeHtml(payload.address);
+  const totalFormatted = escapeHtml(formatEgp(payload.total));
+  const whatsappClean = settings.whatsapp.replace(/[^0-9]/g, '');
+  const whatsappBtn = whatsappClean
+    ? `<a href="https://wa.me/${escapeHtml(whatsappClean)}?text=${encodeURIComponent(`Hello Aurora Support, checking on my order #${shortId}`)}" style="display:inline-block;padding:12px 22px;background-color:#25D366;color:#000000;font-size:11px;font-family:monospace;font-weight:700;text-transform:uppercase;letter-spacing:0.15em;text-decoration:none;border-radius:8px;margin-right:10px;">WhatsApp Support</a>`
+    : '';
+
+  const bodyHtml = `
+    <h1 style="margin:0 0 8px 0;font-size:24px;font-weight:700;text-transform:uppercase;letter-spacing:-0.02em;color:#ffffff;">Order Received #${escapeHtml(shortId)}</h1>
+    <p style="margin:0 0 6px 0;font-size:14px;color:#d4d4d4;">Thank you, ${safeName}. Your Aurora order has been placed and is currently pending confirmation.</p>
+    <p style="margin:0 0 24px 0;font-size:13px;color:#a3a3a3;direction:rtl;text-align:right;">تم استلام طلبك بنجاح (#${escapeHtml(shortId)}) وسنتواصل معك قريباً لتأكيد الشحن والتوصيل.</p>
+
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:24px;">
+      ${buildItemsTableHtml(payload.items)}
+      <tr>
+        <td colspan="2" style="padding:16px 0 0 0;font-size:12px;font-family:monospace;text-transform:uppercase;letter-spacing:0.15em;color:#a3a3a3;">Total</td>
+        <td align="right" style="padding:16px 0 0 0;font-size:18px;font-weight:700;font-family:monospace;color:#ffffff;">${totalFormatted}</td>
+      </tr>
+    </table>
+
+    <div style="background-color:#141414;border:1px solid #242424;border-radius:12px;padding:16px 20px;margin-bottom:24px;">
+      <div style="font-size:10px;font-family:monospace;text-transform:uppercase;letter-spacing:0.2em;color:#737373;margin-bottom:8px;">Delivery Details</div>
+      <div style="font-size:13px;color:#e5e5e5;line-height:1.6;">
+        <strong>Phone:</strong> ${safePhone}<br />
+        <strong>Address:</strong> ${safeAddress}
+      </div>
+    </div>
+
+    <div>
+      ${whatsappBtn}
+      <a href="${escapeHtml(storeUrl)}/shop" style="display:inline-block;padding:12px 22px;background-color:#ffffff;color:#000000;font-size:11px;font-family:monospace;font-weight:700;text-transform:uppercase;letter-spacing:0.15em;text-decoration:none;border-radius:8px;">Continue Shopping</a>
+    </div>
+  `;
+
+  return {
+    subject: sanitizeHeaderValue(`Aurora Brand — Order Confirmed #${shortId}`),
+    html: wrapEmailLayout(`Order Confirmed #${shortId}`, `ORDER #${shortId}`, bodyHtml, storeUrl, settings.contactEmail),
+  };
+}
+
+function buildAdminOrderEmail(
+  payload: OrderEmailPayload,
+  settings: GlobalSettings,
+  storeUrl: string
+): { subject: string; html: string } {
+  const shortId = payload.orderId.slice(-6).toUpperCase();
+  const safeName = escapeHtml(payload.customerName);
+  const safeEmail = escapeHtml(payload.email);
+  const safePhone = escapeHtml(payload.phone);
+  const safeAddress = escapeHtml(payload.address);
+  const totalFormatted = escapeHtml(formatEgp(payload.total));
+
+  const bodyHtml = `
+    <div style="display:inline-block;padding:6px 12px;background-color:rgba(245,158,11,0.15);border:1px solid rgba(245,158,11,0.35);border-radius:999px;font-size:10px;font-family:monospace;text-transform:uppercase;letter-spacing:0.2em;color:#fbbf24;margin-bottom:16px;">New Order Alert</div>
+    <h1 style="margin:0 0 8px 0;font-size:24px;font-weight:700;text-transform:uppercase;color:#ffffff;">Order #${escapeHtml(shortId)} · ${totalFormatted}</h1>
+    <p style="margin:0 0 24px 0;font-size:13px;color:#a3a3a3;">A new customer order was just placed on Aurora Store.</p>
+
+    <div style="background-color:#141414;border:1px solid #242424;border-radius:12px;padding:18px 20px;margin-bottom:24px;">
+      <div style="font-size:10px;font-family:monospace;text-transform:uppercase;letter-spacing:0.2em;color:#737373;margin-bottom:10px;">Customer Information</div>
+      <div style="font-size:13px;color:#e5e5e5;line-height:1.8;">
+        <strong>Name:</strong> ${safeName}<br />
+        <strong>Phone:</strong> <a href="tel:${safePhone}" style="color:#ffffff;">${safePhone}</a><br />
+        <strong>Email:</strong> <a href="mailto:${safeEmail}" style="color:#ffffff;">${safeEmail}</a><br />
+        <strong>Address:</strong> ${safeAddress}
+      </div>
+    </div>
+
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:24px;">
+      ${buildItemsTableHtml(payload.items)}
+      <tr>
+        <td colspan="2" style="padding:16px 0 0 0;font-size:12px;font-family:monospace;text-transform:uppercase;letter-spacing:0.15em;color:#a3a3a3;">Order Total</td>
+        <td align="right" style="padding:16px 0 0 0;font-size:18px;font-weight:700;font-family:monospace;color:#34d399;">${totalFormatted}</td>
+      </tr>
+    </table>
+
+    <a href="${escapeHtml(storeUrl)}/admin/orders" style="display:inline-block;padding:14px 26px;background-color:#ffffff;color:#000000;font-size:11px;font-family:monospace;font-weight:700;text-transform:uppercase;letter-spacing:0.15em;text-decoration:none;border-radius:8px;">Open Admin Orders</a>
+  `;
+
+  return {
+    subject: sanitizeHeaderValue(`New Aurora Order #${shortId} — ${formatEgp(payload.total)} (${payload.customerName})`),
+    html: wrapEmailLayout(`New Order #${shortId}`, 'ADMIN ALERT', bodyHtml, storeUrl, settings.contactEmail),
+  };
+}
+
+function buildOrderStatusEmail(
+  payload: OrderStatusPayload,
+  settings: GlobalSettings,
+  storeUrl: string
+): { subject: string; html: string } {
+  const shortId = payload.orderId.slice(-6).toUpperCase();
+  const safeName = escapeHtml(payload.customerName || 'Valued Client');
+  const statusUpper = payload.status.toUpperCase();
+
+  const statusCopy: Record<OrderStatusPayload['status'], { title: string; en: string; ar: string }> = {
+    pending: {
+      title: 'Order Pending Review',
+      en: 'Your order is waiting for confirmation.',
+      ar: 'طلبك قيد المراجعة وسيتم تأكيده قريباً.',
+    },
+    confirmed: {
+      title: 'Order Confirmed',
+      en: 'Great news — your Aurora order has been confirmed and is being prepared.',
+      ar: 'تم تأكيد طلبك بنجاح وجاري تجهيزه للشحن.',
+    },
+    shipped: {
+      title: 'Order On The Way',
+      en: 'Your Aurora package has been shipped and is heading to your address.',
+      ar: 'تم شحن طلبك وهو الآن في الطريق إليك.',
+    },
+    delivered: {
+      title: 'Order Delivered',
+      en: 'Your Aurora order has been marked as delivered. Enjoy your piece.',
+      ar: 'تم تسليم طلبك بنجاح. نتمنى لك تجربة رائعة مع أورورا.',
+    },
+    cancelled: {
+      title: 'Order Cancelled',
+      en: 'Your order has been cancelled. Reach out to us if you need any help.',
+      ar: 'تم إلغاء الطلب. لو لديك أي استفسار تواصل معنا في أي وقت.',
+    },
+  };
+
+  const copy = statusCopy[payload.status];
+  const whatsappClean = settings.whatsapp.replace(/[^0-9]/g, '');
+  const whatsappBtn = whatsappClean
+    ? `<a href="https://wa.me/${escapeHtml(whatsappClean)}?text=${encodeURIComponent(`Hello Aurora Support, question about order #${shortId}`)}" style="display:inline-block;padding:12px 22px;background-color:#25D366;color:#000000;font-size:11px;font-family:monospace;font-weight:700;text-transform:uppercase;letter-spacing:0.15em;text-decoration:none;border-radius:8px;margin-right:10px;">WhatsApp Support</a>`
+    : '';
+
+  const bodyHtml = `
+    <div style="display:inline-block;padding:6px 12px;background-color:#171717;border:1px solid #333333;border-radius:999px;font-size:10px;font-family:monospace;text-transform:uppercase;letter-spacing:0.2em;color:#ffffff;margin-bottom:16px;">Status: ${escapeHtml(statusUpper)}</div>
+    <h1 style="margin:0 0 10px 0;font-size:24px;font-weight:700;text-transform:uppercase;color:#ffffff;">${escapeHtml(copy.title)} #${escapeHtml(shortId)}</h1>
+    <p style="margin:0 0 8px 0;font-size:14px;color:#d4d4d4;">Hello ${safeName}, ${escapeHtml(copy.en)}</p>
+    <p style="margin:0 0 24px 0;font-size:13px;color:#a3a3a3;direction:rtl;text-align:right;">${escapeHtml(copy.ar)}</p>
+    ${typeof payload.total === 'number' ? `<p style="margin:0 0 24px 0;font-size:13px;font-family:monospace;color:#a3a3a3;">Order Total: <strong style="color:#ffffff;">${escapeHtml(formatEgp(payload.total))}</strong></p>` : ''}
+    <div>
+      ${whatsappBtn}
+      <a href="${escapeHtml(storeUrl)}/profile" style="display:inline-block;padding:12px 22px;background-color:#ffffff;color:#000000;font-size:11px;font-family:monospace;font-weight:700;text-transform:uppercase;letter-spacing:0.15em;text-decoration:none;border-radius:8px;">View Order History</a>
+    </div>
+  `;
+
+  return {
+    subject: sanitizeHeaderValue(`Aurora Order #${shortId} — ${copy.title}`),
+    html: wrapEmailLayout(`Order #${shortId} ${statusUpper}`, `ORDER #${shortId}`, bodyHtml, storeUrl, settings.contactEmail),
+  };
+}
+
+function buildNewDropEmail(
+  payload: NewDropPayload,
+  settings: GlobalSettings,
+  storeUrl: string
+): { subject: string; html: string } {
+  const { product } = payload;
+  const safeName = escapeHtml(product.name);
+  const safeCategory = escapeHtml(product.category);
+  const safeDesc = escapeHtml(product.description || 'Limited architectural streetwear release now live on Aurora.');
+  const safeProductUrl = `${escapeHtml(storeUrl)}/product/${encodeURIComponent(product.id)}`;
+  const imgUrl = safeHttpUrl(product.image);
+  const priceText = escapeHtml(formatEgp(product.price));
+  const oldPriceHtml =
+    typeof product.originalPrice === 'number' && product.originalPrice > product.price
+      ? `<span style="font-size:14px;color:#737373;text-decoration:line-through;margin-left:10px;">${escapeHtml(formatEgp(product.originalPrice))}</span>`
+      : '';
+
+  const imageBlock = imgUrl
+    ? `<a href="${safeProductUrl}" style="display:block;margin-bottom:24px;border-radius:12px;overflow:hidden;border:1px solid #262626;">
+        <img src="${escapeHtml(imgUrl)}" alt="${safeName}" style="display:block;width:100%;max-height:420px;object-fit:cover;" />
+      </a>`
+    : '';
+
+  const bodyHtml = `
+    <div style="display:inline-block;padding:6px 12px;background-color:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.3);border-radius:999px;font-size:10px;font-family:monospace;text-transform:uppercase;letter-spacing:0.2em;color:#34d399;margin-bottom:16px;">New Drop · ${safeCategory}</div>
+    <h1 style="margin:0 0 8px 0;font-size:28px;font-weight:800;text-transform:uppercase;letter-spacing:-0.02em;color:#ffffff;">${safeName}</h1>
+    <p style="margin:0 0 18px 0;font-size:13px;color:#a3a3a3;direction:rtl;text-align:right;">قطعة جديدة متاحة الآن في متجر أورورا — اطلبها قبل نفاد الكمية.</p>
+    ${imageBlock}
+    <p style="margin:0 0 18px 0;font-size:14px;color:#d4d4d4;line-height:1.6;">${safeDesc}</p>
+    <div style="margin:0 0 26px 0;font-size:20px;font-weight:700;font-family:monospace;color:#ffffff;">
+      ${priceText}${oldPriceHtml}
+    </div>
+    <a href="${safeProductUrl}" style="display:inline-block;padding:14px 30px;background-color:#ffffff;color:#000000;font-size:11px;font-family:monospace;font-weight:700;text-transform:uppercase;letter-spacing:0.2em;text-decoration:none;border-radius:8px;">Shop This Piece</a>
+  `;
+
+  return {
+    subject: sanitizeHeaderValue(`NEW DROP: ${product.name} | Aurora Brand`),
+    html: wrapEmailLayout(`New Drop: ${product.name}`, 'NEW ARRIVAL', bodyHtml, storeUrl, settings.contactEmail),
+  };
+}
+
+export async function handleSendEmailRequest(
+  rawBody: unknown,
+  authHeader: string | undefined,
+  originHeader: string | undefined
+): Promise<ServiceResponse> {
+  if (!rawBody || typeof rawBody !== 'object') {
+    return { status: 400, body: { ok: false, error: 'Invalid request body.' } };
+  }
+
+  const body = rawBody as Partial<EmailRequestPayload>;
+  const settings = await fetchGlobalSettings();
+  const storeUrl = getStoreUrl(originHeader);
+  const smtp = getSmtpConfig();
+  const transporter = createTransporter();
+
+  const allAdminRecipients = deduplicateEmails([
+    SUPER_ADMIN_EMAIL,
+    ...settings.adminEmails,
+    settings.automationEmail,
+  ]);
+
+  if (body.type === 'order') {
+    if (
+      typeof body.orderId !== 'string' ||
+      !/^[a-zA-Z0-9_-]{1,128}$/.test(body.orderId) ||
+      typeof body.customerName !== 'string' ||
+      !body.customerName.trim() ||
+      !isValidEmail(body.email) ||
+      typeof body.phone !== 'string' ||
+      body.phone.trim().length < 8 ||
+      typeof body.address !== 'string' ||
+      !body.address.trim() ||
+      !Array.isArray(body.items) ||
+      body.items.length === 0 ||
+      body.items.length > 50 ||
+      typeof body.total !== 'number' ||
+      !Number.isFinite(body.total) ||
+      body.total < 0
+    ) {
+      return { status: 400, body: { ok: false, error: 'Invalid order email payload.' } };
     }
 
+    if (!transporter) {
+      return {
+        status: 200,
+        body: {
+          ok: false,
+          configured: false,
+          error: 'SMTP credentials (SMTP_USER / SMTP_PASS) are not configured on the server.',
+        },
+      };
+    }
+
+    const payload = body as OrderEmailPayload;
+    const fromHeader = `"${smtp.fromName}" <${smtp.user}>`;
+    const customerMail = buildCustomerOrderEmail(payload, settings, storeUrl);
+    const adminMail = buildAdminOrderEmail(payload, settings, storeUrl);
+
+    const results = await Promise.allSettled([
+      transporter.sendMail({
+        from: fromHeader,
+        to: payload.email.trim().toLowerCase(),
+        replyTo: isValidEmail(settings.contactEmail) ? settings.contactEmail : smtp.user,
+        subject: customerMail.subject,
+        html: customerMail.html,
+      }),
+      allAdminRecipients.length > 0
+        ? transporter.sendMail({
+            from: fromHeader,
+            to: allAdminRecipients,
+            replyTo: payload.email.trim().toLowerCase(),
+            subject: adminMail.subject,
+            html: adminMail.html,
+          })
+        : Promise.resolve(null),
+    ]);
+
+    const customerResult = results[0];
+    const adminsResult = results[1];
+    const customerSent = customerResult.status === 'fulfilled';
+    const adminsSent = adminsResult.status === 'fulfilled';
+
+    if (customerResult.status === 'rejected') {
+      console.error('Customer order email failed:', customerResult.reason);
+    }
+    if (adminsResult.status === 'rejected') {
+      console.error('Admin order email failed:', adminsResult.reason);
+    }
+
+    return {
+      status: 200,
+      body: {
+        ok: customerSent || adminsSent,
+        configured: true,
+        customerSent,
+        adminsSent,
+        adminCount: allAdminRecipients.length,
+      },
+    };
+  }
+
+  const authCheck = await verifyAdminCaller(authHeader, settings);
+  if (authCheck.ok === false) {
+    return { status: authCheck.status, body: { ok: false, error: authCheck.error } };
+  }
+
+  if (!transporter) {
+    return {
+      status: 400,
+      body: {
+        ok: false,
+        configured: false,
+        error: 'Email service is not configured yet. Add SMTP_USER and SMTP_PASS environment variables.',
+      },
+    };
+  }
+
+  const fromHeader = `"${smtp.fromName}" <${smtp.user}>`;
+
+  if (body.type === 'test') {
+    const recipients = deduplicateEmails([authCheck.email, ...allAdminRecipients]);
+    try {
+      await transporter.sendMail({
+        from: fromHeader,
+        to: recipients,
+        subject: 'Aurora Brand — Email System Active',
+        html: wrapEmailLayout(
+          'Email System Active',
+          'SYSTEM CHECK',
+          `<h1 style="margin:0 0 12px 0;font-size:22px;color:#ffffff;">Email System Connected</h1>
+           <p style="margin:0 0 12px 0;font-size:14px;color:#d4d4d4;">Your Aurora email notifications are configured and active.</p>
+           <p style="margin:0;font-size:12px;font-family:monospace;color:#a3a3a3;">Active admin recipients (${recipients.length}): ${escapeHtml(recipients.join(', '))}</p>`,
+          storeUrl,
+          settings.contactEmail
+        ),
+      });
+
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          configured: true,
+          sentCount: recipients.length,
+          recipients,
+        },
+      };
+    } catch (mailError) {
+      const msg = mailError instanceof Error ? mailError.message : 'SMTP send failed.';
+      console.error('Test email failed:', mailError);
+      return {
+        status: 502,
+        body: {
+          ok: false,
+          configured: true,
+          error:
+            msg.includes('Invalid login') || msg.includes('535')
+              ? 'Gmail rejected login. Verify SMTP_USER and your 16-character App Password in SMTP_PASS.'
+              : `Email delivery failed: ${msg}`,
+        },
+      };
+    }
+  }
+
+  if (body.type === 'order_status') {
+    const allowedStatuses = ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'];
+    if (
+      typeof body.orderId !== 'string' ||
+      !/^[a-zA-Z0-9_-]{1,128}$/.test(body.orderId) ||
+      !isValidEmail(body.email) ||
+      typeof body.status !== 'string' ||
+      !allowedStatuses.includes(body.status)
+    ) {
+      return { status: 400, body: { ok: false, error: 'Invalid order status payload.' } };
+    }
+
+    const statusMail = buildOrderStatusEmail(body as OrderStatusPayload, settings, storeUrl);
+    try {
+      await transporter.sendMail({
+        from: fromHeader,
+        to: body.email.trim().toLowerCase(),
+        replyTo: isValidEmail(settings.contactEmail) ? settings.contactEmail : smtp.user,
+        subject: statusMail.subject,
+        html: statusMail.html,
+      });
+
+      return { status: 200, body: { ok: true, configured: true } };
+    } catch (mailError) {
+      const msg = mailError instanceof Error ? mailError.message : 'SMTP send failed.';
+      console.error('Order status email failed:', mailError);
+      return { status: 502, body: { ok: false, configured: true, error: msg } };
+    }
+  }
+
+  if (body.type === 'new_drop') {
+    const product = body.product;
+    if (
+      !product ||
+      typeof product.id !== 'string' ||
+      !/^[a-zA-Z0-9_-]{1,128}$/.test(product.id) ||
+      typeof product.name !== 'string' ||
+      !product.name.trim() ||
+      typeof product.price !== 'number' ||
+      !Number.isFinite(product.price)
+    ) {
+      return { status: 400, body: { ok: false, error: 'Invalid product payload for drop notification.' } };
+    }
+
+    const [subscriberEmails, userEmails] = await Promise.all([
+      listCollectionEmails('subscribers', authCheck.idToken),
+      listCollectionEmails('users', authCheck.idToken),
+    ]);
+
+    const audience = deduplicateEmails([...subscriberEmails, ...userEmails]);
+    if (audience.length === 0) {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          configured: true,
+          sentCount: 0,
+          message: 'No subscribers or customer emails found yet.',
+        },
+      };
+    }
+
+    const dropMail = buildNewDropEmail(body as NewDropPayload, settings, storeUrl);
+    const batchSize = 45;
+    let sentCount = 0;
+
+    try {
+      for (let i = 0; i < audience.length; i += batchSize) {
+        const batch = audience.slice(i, i + batchSize);
+        await transporter.sendMail({
+          from: fromHeader,
+          to: smtp.user,
+          bcc: batch,
+          replyTo: isValidEmail(settings.contactEmail) ? settings.contactEmail : smtp.user,
+          subject: dropMail.subject,
+          html: dropMail.html,
+        });
+        sentCount += batch.length;
+      }
+
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          configured: true,
+          sentCount,
+        },
+      };
+    } catch (mailError) {
+      const msg = mailError instanceof Error ? mailError.message : 'SMTP send failed.';
+      console.error('New drop broadcast failed:', mailError);
+      return { status: 502, body: { ok: false, configured: true, sentCount, error: msg } };
+    }
+  }
+
+  return { status: 400, body: { ok: false, error: 'Unsupported email type.' } };
+}
+
+function sendJson(res: ServerResponse, status: number, body: Record<string, unknown>) {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify(body));
+}
+
+async function readRequestBody(req: VercelIncomingMessage): Promise<unknown> {
+  if (req.body !== undefined && req.body !== null) {
+    if (typeof req.body === 'string') {
+      return req.body.trim() ? JSON.parse(req.body) : {};
+    }
+    return req.body;
+  }
+
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+  }
+  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  if (!raw) return {};
+  return JSON.parse(raw);
+}
+
+export default async function handler(req: VercelIncomingMessage, res: ServerResponse) {
+  try {
+    if (req.method === 'GET') {
+      sendJson(res, 200, getEmailStatus());
+      return;
+    }
+
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
+      return;
+    }
+
+    const parsedBody = await readRequestBody(req);
     const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined;
     const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
 
     const result = await handleSendEmailRequest(parsedBody, authHeader, originHeader);
-    res.status(result.status).json(result.body);
+    sendJson(res, result.status, result.body);
   } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Internal server error.';
     console.error('Vercel email handler error:', error);
-    res.status(500).json({ ok: false, error: 'Failed to process email request.' });
+    sendJson(res, 500, { ok: false, error: `Email endpoint error: ${msg}` });
   }
 }
