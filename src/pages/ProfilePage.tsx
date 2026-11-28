@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { db } from '../lib/firebase';
 import { collection, query, where, getDocs, orderBy, doc, getDoc } from 'firebase/firestore';
 import { useNavigate } from 'react-router-dom';
-import { User, ShoppingBag, Heart, LogOut, ChevronRight, Package, Calendar } from 'lucide-react';
+import { User, ShoppingBag, Heart, LogOut, ChevronRight, Package, Calendar, CheckCircle2, AlertCircle } from 'lucide-react';
 import { Product } from '../types';
 import { handleFirestoreError, OperationType } from '../lib/firestoreErrorHandler';
 import { cn } from '../lib/utils';
@@ -263,7 +263,7 @@ export default function ProfilePage() {
                                     {order.id.toUpperCase()}
                                   </button>
                                 </div>
-                                <div className="flex items-center gap-2"><Calendar className="w-3 h-3" /> {order.createdAt?.toDate().toLocaleDateString()}</div>
+                                <div className="flex items-center gap-2"><Calendar className="w-3 h-3" /> {typeof order.createdAt?.toDate === 'function' ? order.createdAt.toDate().toLocaleDateString() : 'Recent'}</div>
                                 <div className="flex items-center gap-2"><ShoppingBag className="w-3 h-3" /> {order.items.length} Items</div>
                             </div>
                           </div>
@@ -295,10 +295,11 @@ export default function ProfilePage() {
             className="fixed bottom-6 right-6 z-[999] max-w-sm w-full bg-neutral-900 border border-white/10 px-6 py-4 flex items-center justify-between gap-4 shadow-2xl rounded-xl backdrop-blur-xl"
           >
             <div className="flex items-center gap-3">
-              <div className={cn(
-                "w-2 h-2 rounded-full animate-pulse",
-                toast.type === 'success' ? "bg-green-500 shadow-[0_0_8px_#22c55e]" : "bg-red-500 shadow-[0_0_8px_#ef4444]"
-              )} />
+              {toast.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+              )}
               <p className="text-[10px] font-mono uppercase tracking-widest text-neutral-200">{toast.message}</p>
             </div>
             <button 

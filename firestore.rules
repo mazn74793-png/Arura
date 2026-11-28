@@ -128,5 +128,17 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isAdmin();
     }
+
+    match /subscribers/{subscriberId} {
+      allow read: if isAdmin();
+      allow create: if isValidId(subscriberId) &&
+                    incoming().keys().hasAll(['email', 'createdAt']) &&
+                    incoming().keys().hasOnly(['email', 'createdAt']) &&
+                    incoming().email is string &&
+                    incoming().email.size() >= 5 &&
+                    incoming().email.size() <= 160 &&
+                    incoming().createdAt == request.time;
+      allow delete: if isAdmin();
+    }
   }
 }

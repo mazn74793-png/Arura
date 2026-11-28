@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+Allow: /shop
+Allow: /product/
+Disallow: /admin
+Disallow: /checkout
+Disallow: /profile
+Disallow: /auth
+
+Sitemap: https://arura-two.vercel.app/sitemap.xml

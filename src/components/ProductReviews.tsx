@@ -164,7 +164,7 @@ export default function ProductReviews({ productId }: { productId: string }) {
                   </div>
                 </div>
                 <span className="text-[8px] font-mono text-neutral-700">
-                  {review.createdAt?.toDate().toLocaleDateString()}
+                  {typeof review.createdAt?.toDate === 'function' ? review.createdAt.toDate().toLocaleDateString() : 'Just now'}
                 </span>
               </div>
               <p className="text-xs text-neutral-400 font-light leading-relaxed italic">

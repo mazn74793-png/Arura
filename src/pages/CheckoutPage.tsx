@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { collection, addDoc, serverTimestamp, doc, getDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { motion } from 'motion/react';
-import { ChevronLeft, ShoppingBag, CheckCircle2, Trash2 } from 'lucide-react';
+import { ChevronLeft, ShoppingBag, CheckCircle2, Trash2, Copy, Check } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
@@ -22,9 +22,20 @@ export default function CheckoutPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [orderId, setOrderId] = useState<string | null>(null);
+  const [copiedOrderId, setCopiedOrderId] = useState(false);
   const [socialLinks, setSocialLinks] = useState({ whatsapp: '' });
   const [automationEmail, setAutomationEmail] = useState('');
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (profile) {
+      setForm(prev => ({
+        ...prev,
+        customerName: prev.customerName || profile.displayName || '',
+        email: prev.email || profile.email || '',
+      }));
+    }
+  }, [profile]);
 
   useEffect(() => {
     async function fetchSettings() {
@@ -34,10 +45,12 @@ export default function CheckoutPage() {
         if (docSnap.exists()) {
           const data = docSnap.data();
           setAutomationEmail(data.automationEmail || '');
-          if (data.socialLinks) setSocialLinks({ ...socialLinks, ...data.socialLinks });
+          if (data.socialLinks) {
+            setSocialLinks(prev => ({ ...prev, ...data.socialLinks }));
+          }
         }
       } catch (error) {
-        console.error("Error fetching settings:", error);
+        console.error('Error fetching settings:', error);
       }
     }
     fetchSettings();
@@ -46,103 +59,150 @@ export default function CheckoutPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (cart.length === 0) return;
+
+    const customerName = form.customerName.trim();
+    const email = form.email.trim();
+    const phone = form.phone.trim();
+    const address = form.address.trim();
+
+    if (!customerName) {
+      setError('Please enter your full name.');
+      return;
+    }
+    if (phone.length < 8) {
+      setError('Please enter a valid phone number (at least 8 digits).');
+      return;
+    }
+    if (!address) {
+      setError('Please enter your full shipping address.');
+      return;
+    }
+
     setIsSubmitting(true);
     setError(null);
-    
+
     try {
       const orderData = {
-        ...form,
+        customerName,
+        email,
+        phone,
+        address,
         items: cart,
         total: cartTotal,
-        automationEmail: automationEmail,
+        automationEmail,
         status: 'pending',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       };
-      
+
       const docRef = await addDoc(collection(db, 'orders'), orderData);
       setOrderId(docRef.id);
-      
-      // Send easy email notification via Web3Forms
+
       const web3Key = import.meta.env.VITE_WEB3FORMS_KEY;
       if (web3Key && web3Key !== 'YOUR_ACCESS_KEY_HERE') {
         const formData = new FormData();
-        formData.append("access_key", web3Key);
-        formData.append("subject", `New Order from ${form.customerName} - ${formatPrice(cartTotal)}`);
-        formData.append("from_name", "AURORA Store");
-        formData.append("Order ID", docRef.id);
-        formData.append("Customer", form.customerName);
-        formData.append("Email", form.email);
-        formData.append("Automation Email", automationEmail);
-        formData.append("Phone", form.phone);
-        formData.append("Address", form.address);
-        formData.append("Total", `${formatPrice(cartTotal)}`);
-        formData.append("Items", cart.map(item => `${item.name} (${item.size}${item.color ? ` / ${item.color}` : ''}) x${item.quantity} [Image: ${item.image || 'N/A'}]`).join('\n'));
+        formData.append('access_key', web3Key);
+        formData.append('subject', `New Order from ${customerName} - ${formatPrice(cartTotal)}`);
+        formData.append('from_name', 'AURORA Store');
+        formData.append('Order ID', docRef.id);
+        formData.append('Customer', customerName);
+        formData.append('Email', email);
+        formData.append('Automation Email', automationEmail);
+        formData.append('Phone', phone);
+        formData.append('Address', address);
+        formData.append('Total', `${formatPrice(cartTotal)}`);
+        formData.append(
+          'Items',
+          cart
+            .map(
+              item =>
+                `${item.name} (${item.size}${item.color ? ` / ${item.color}` : ''}) x${item.quantity} [Image: ${item.image || 'N/A'}]`
+            )
+            .join('\n')
+        );
 
-        fetch("https://api.web3forms.com/submit", {
-          method: "POST",
+        fetch('https://api.web3forms.com/submit', {
+          method: 'POST',
           body: formData
-        });
+        }).catch(console.error);
       }
 
       clearCart();
       setIsSuccess(true);
     } catch (err: any) {
-      console.error("Error submitting order:", err);
-      setError("Failed to secure order. Please check your connection.");
+      console.error('Error submitting order:', err);
+      setError('Failed to place order. Please verify your details and try again.');
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  if (isSuccess) return (
-    <div className="min-h-screen bg-black flex flex-col items-center justify-center p-6 text-center">
-      <motion.div
-        initial={{ scale: 0.8, opacity: 0 }}
-        animate={{ scale: 1, opacity: 1 }}
-        className="max-w-md w-full bg-neutral-900 border border-white/5 p-12 text-center space-y-10 backdrop-blur-2xl"
-      >
-        <div className="space-y-6">
-          <CheckCircle2 className="w-16 h-16 text-white mx-auto stroke-[1]" />
-          <div className="space-y-2">
-            <h1 className="text-4xl font-display uppercase tracking-tight">Order Secured</h1>
-            <p className="text-[10px] font-mono text-neutral-500 uppercase tracking-widest leading-relaxed">
-              Your acquisition has been logged in the Aurora archives. A summary will be sent to your terminal.
-            </p>
-          </div>
-        </div>
+  if (isSuccess) {
+    const whatsappNumber = (socialLinks.whatsapp || '201018698000').replace(/[^0-9]/g, '');
+    const whatsappHref = `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(
+      `Hello Aurora Support, I just placed an order (ID: #${orderId?.slice(-6)})`
+    )}`;
 
-        <div className="bg-black/50 border border-white/5 p-8 space-y-6">
-          <div className="space-y-2">
-            <h3 className="text-sm font-display uppercase">Support & Logistics</h3>
-            <p className="text-[10px] font-mono text-neutral-500 uppercase tracking-widest leading-relaxed">
-              تواصل مع خدمة العملاء للمزيد من المعلومات حول حالة طلبك
-            </p>
+    return (
+      <div className="min-h-screen bg-black flex flex-col items-center justify-center p-6 text-center">
+        <motion.div
+          initial={{ scale: 0.9, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          className="max-w-md w-full bg-neutral-900 border border-white/10 p-8 md:p-10 text-center space-y-8 backdrop-blur-2xl"
+        >
+          <div className="space-y-4">
+            <CheckCircle2 className="w-16 h-16 text-emerald-400 mx-auto stroke-[1.25]" />
+            <div className="space-y-2">
+              <h1 className="text-3xl md:text-4xl font-display uppercase tracking-tight">Order Confirmed</h1>
+              <p className="text-[10px] font-mono text-neutral-400 uppercase tracking-widest leading-relaxed">
+                Your order has been received. We will contact you shortly to confirm delivery.
+              </p>
+            </div>
+            {orderId && (
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(orderId);
+                  setCopiedOrderId(true);
+                  setTimeout(() => setCopiedOrderId(false), 2000);
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2 bg-black/50 border border-white/10 text-[10px] font-mono uppercase tracking-widest text-neutral-300 hover:text-white transition-colors"
+              >
+                <span>Order #{orderId.slice(-6).toUpperCase()}</span>
+                {copiedOrderId ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+              </button>
+            )}
           </div>
-          
-          <button 
-            onClick={() => {
-              const phone = socialLinks.whatsapp || '201018698000'; // Default if not set
-              const text = encodeURIComponent(`Hello Aurora Support, I'm checking on my order ID: ${orderId}`);
-              window.open(`https://wa.me/${phone}?text=${text}`, '_blank');
-            }}
-            className="w-full py-5 bg-[#25D366] text-white font-mono font-bold uppercase tracking-[0.2em] hover:bg-[#128C7E] transition-colors text-[10px] flex items-center justify-center gap-3"
-          >
-            Contact via WhatsApp
-          </button>
-        </div>
 
-        <div className="space-y-4 pt-4">
-          <button 
+          <div className="bg-black/50 border border-white/5 p-6 space-y-4">
+            <div className="space-y-1.5">
+              <h3 className="text-sm font-display uppercase">Support & Logistics</h3>
+              <p className="text-[10px] font-mono text-neutral-400 uppercase tracking-widest leading-relaxed">
+                تواصل مع خدمة العملاء للمزيد من المعلومات حول حالة طلبك
+              </p>
+            </div>
+
+            <a
+              href={whatsappHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full py-4 bg-[#25D366] text-black font-mono font-bold uppercase tracking-[0.2em] hover:bg-[#1ebe5b] transition-colors text-[10px] flex items-center justify-center gap-3"
+            >
+              Contact via WhatsApp
+            </a>
+          </div>
+
+          <button
+            type="button"
             onClick={() => navigate('/shop')}
-            className="w-full py-5 bg-white text-black font-mono font-bold uppercase tracking-[0.4em] hover:bg-neutral-200 transition-colors text-[10px]"
+            className="w-full py-4 bg-white text-black font-mono font-bold uppercase tracking-[0.3em] hover:bg-neutral-200 transition-colors text-[10px]"
           >
             Return to Collection
           </button>
-        </div>
-      </motion.div>
-    </div>
-  );
+        </motion.div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-black text-white selection:bg-white selection:text-black">

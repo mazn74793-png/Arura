@@ -67,6 +67,8 @@ function AppRoutes() {
             </motion.div>
           } 
         />
+
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </AnimatePresence>
   );

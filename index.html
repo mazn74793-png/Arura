@@ -3,19 +3,74 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Aurora Brand</title>
-    <meta name="description" content="A high-end fashion brand website for Aurora, featuring a cinematic entrance animation, product categories (Pants, Shirts, Basic Tops), and a robust admin dashboard for order and product management." />
+    <title>Aurora Brand (Arura) – Minimalist Streetwear & Essentials</title>
+    <meta
+      name="description"
+      content="Shop Aurora Brand (Arura) architectural minimalist streetwear in Egypt: heavyweight hoodies, jackets, oversized shirts, pants, sets, and essentials."
+    />
+    <meta
+      name="keywords"
+      content="Aurora, Aurora Brand, Arura, Arura Brand, Aurora Store, Arura Store, Minimalist Streetwear, Hoodies Egypt, Jackets, Oversized Shirts, Pants"
+    />
+    <meta name="google-site-verification" content="8E2wT4T-NfJvUQZIYzO3-XD-MYVIZi1GJEUgMQKmUgI" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <meta name="theme-color" content="#000000" />
+    <link rel="canonical" href="https://arura-two.vercel.app/" />
     <link rel="icon" type="image/png" sizes="512x512" href="/favicon-round.png" />
     <link rel="shortcut icon" type="image/png" href="/favicon-round.png" />
     <link rel="apple-touch-icon" href="/favicon-round.png" />
+
+    <!-- OpenGraph -->
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="Aurora Brand" />
-    <meta property="og:description" content="A high-end fashion brand website for Aurora, featuring a cinematic entrance animation, product categories (Pants, Shirts, Basic Tops), and a robust admin dashboard for order and product management." />
-    <meta property="og:image" content="/assets/aistudio/ze1ck8ohlzvjey794k7h_1c57d93f.jpg" />
+    <meta property="og:site_name" content="Aurora Brand" />
+    <meta property="og:url" content="https://arura-two.vercel.app/" />
+    <meta property="og:title" content="Aurora Brand (Arura) – Minimalist Streetwear & Essentials" />
+    <meta
+      property="og:description"
+      content="Shop Aurora Brand (Arura) architectural minimalist streetwear in Egypt: heavyweight hoodies, jackets, oversized shirts, pants, sets, and essentials."
+    />
+    <meta property="og:image" content="https://arura-two.vercel.app/assets/aistudio/ze1ck8ohlzvjey794k7h_1c57d93f.jpg" />
+    <meta property="og:image:alt" content="Aurora Brand Official Logo" />
+
+    <!-- Twitter / X -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Aurora Brand" />
-    <meta name="twitter:description" content="A high-end fashion brand website for Aurora, featuring a cinematic entrance animation, product categories (Pants, Shirts, Basic Tops), and a robust admin dashboard for order and product management." />
-    <meta name="twitter:image" content="/assets/aistudio/ze1ck8ohlzvjey794k7h_1c57d93f.jpg" />
+    <meta name="twitter:title" content="Aurora Brand (Arura) – Minimalist Streetwear & Essentials" />
+    <meta
+      name="twitter:description"
+      content="Shop Aurora Brand (Arura) architectural minimalist streetwear in Egypt: heavyweight hoodies, jackets, oversized shirts, pants, sets, and essentials."
+    />
+    <meta name="twitter:image" content="https://arura-two.vercel.app/assets/aistudio/ze1ck8ohlzvjey794k7h_1c57d93f.jpg" />
+
+    <!-- Structured Data (Schema.org) -->
+    <script id="aurora-brand-schema" type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "ClothingStore",
+            "name": "Aurora Brand",
+            "alternateName": ["Aurora", "Arura", "Arura Brand", "Aurora Store"],
+            "url": "https://arura-two.vercel.app/",
+            "description": "Architectural minimalist streetwear brand offering heavyweight hoodies, jackets, oversized shirts, pants, sets, and essentials.",
+            "image": "https://arura-two.vercel.app/assets/aistudio/ze1ck8ohlzvjey794k7h_1c57d93f.jpg",
+            "logo": "https://arura-two.vercel.app/assets/aistudio/ze1ck8ohlzvjey794k7h_1c57d93f.jpg",
+            "priceRange": "EGP"
+          },
+          {
+            "@type": "WebSite",
+            "name": "Aurora Brand",
+            "alternateName": ["Arura", "Arura Brand", "Aurora"],
+            "url": "https://arura-two.vercel.app/",
+            "potentialAction": {
+              "@type": "SearchAction",
+              "target": "https://arura-two.vercel.app/shop?q={search_term_string}",
+              "query-input": "required name=search_term_string"
+            }
+          }
+        ]
+      }
+    </script>
+
     <script src="https://upload-widget.cloudinary.com/global/all.js" type="text/javascript"></script>
   </head>
   <body>
@@ -23,4 +78,3 @@
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

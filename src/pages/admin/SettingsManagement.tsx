@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react';
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
-import { Save, Video, Upload, CheckCircle2, AlertCircle, Loader2, Globe, X, Trash2 } from 'lucide-react';
+import { Save, Video, Upload, CheckCircle2, AlertCircle, Loader2, Globe, X, Trash2, Monitor, Smartphone } from 'lucide-react';
 import { uploadToCloudinary } from '../../lib/cloudinary';
 import { motion, AnimatePresence } from 'motion/react';
 
 export default function SettingsManagement() {
   const [videoUrl, setVideoUrl] = useState('');
+  const [mobileVideoUrl, setMobileVideoUrl] = useState('');
   const [logoUrl, setLogoUrl] = useState('');
   const [socialLinks, setSocialLinks] = useState({
     instagram: '',
@@ -18,7 +19,7 @@ export default function SettingsManagement() {
   const [automationEmail, setAutomationEmail] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [uploadingTarget, setUploadingTarget] = useState<'video' | 'logo' | null>(null);
+  const [uploadingTarget, setUploadingTarget] = useState<'video' | 'mobileVideo' | 'logo' | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
@@ -34,6 +35,7 @@ export default function SettingsManagement() {
         if (docSnap.exists()) {
           const data = docSnap.data();
           setVideoUrl(data.landingVideoUrl || '');
+          setMobileVideoUrl(data.mobileLandingVideoUrl || '');
           setLogoUrl(data.logoUrl || '');
           if (data.socialLinks) {
             setSocialLinks(prev => ({ ...prev, ...data.socialLinks }));
@@ -51,16 +53,17 @@ export default function SettingsManagement() {
     fetchSettings();
   }, []);
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, target: 'video' | 'logo') => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, target: 'video' | 'mobileVideo' | 'logo') => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     setUploadingTarget(target);
     try {
-      const url = await uploadToCloudinary(file, target === 'video' ? 'video' : 'image');
+      const url = await uploadToCloudinary(file, target === 'logo' ? 'image' : 'video');
       if (target === 'video') setVideoUrl(url);
+      else if (target === 'mobileVideo') setMobileVideoUrl(url);
       else setLogoUrl(url);
-      showToast(`${target === 'video' ? 'Video' : 'Logo'} uploaded. Click Save Changes to publish.`);
+      showToast(`${target === 'logo' ? 'Logo' : target === 'mobileVideo' ? 'Mobile portrait video' : 'Desktop video'} uploaded. Click Save Changes to publish.`);
     } catch (error) {
       console.error(error);
       showToast('Upload failed. Please try again.', 'error');
@@ -75,6 +78,7 @@ export default function SettingsManagement() {
     try {
       await setDoc(doc(db, 'settings', 'global'), {
         landingVideoUrl: videoUrl.trim(),
+        mobileLandingVideoUrl: mobileVideoUrl.trim(),
         logoUrl: logoUrl.trim(),
         socialLinks,
         contactEmail: contactEmail.trim(),
@@ -104,7 +108,7 @@ export default function SettingsManagement() {
       <header className="space-y-2 px-1">
         <h2 className="text-2xl md:text-3xl font-display uppercase tracking-tight">System Settings</h2>
         <p className="text-[10px] font-mono text-neutral-500 uppercase tracking-widest leading-relaxed max-w-lg">
-          Configure global brand assets, landing background video, and contact channels.
+          Configure global brand assets, desktop & mobile intro videos, and contact channels.
         </p>
       </header>
 
@@ -172,76 +176,159 @@ export default function SettingsManagement() {
 
         <hr className="border-white/5" />
 
-        {/* Video Section */}
-        <div className="space-y-6">
+        {/* Intro Videos Section (Desktop Landscape + Mobile Portrait) */}
+        <div className="space-y-8">
           <div className="flex items-center gap-4">
             <div className="p-3 bg-white/5 border border-white/10 rounded-xl">
               <Video className="w-5 h-5 text-neutral-300" />
             </div>
             <div>
-              <h3 className="font-display uppercase">Landing Experience</h3>
-              <p className="text-[10px] font-mono text-neutral-500 uppercase tracking-widest">Hero Background Video</p>
+              <h3 className="font-display uppercase">Landing Intro Videos</h3>
+              <p className="text-[10px] font-mono text-neutral-500 uppercase tracking-widest">
+                Automatically plays the widescreen video on desktop and the vertical video on mobile phones
+              </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="p-6 bg-black/60 border border-white/5 rounded-2xl flex flex-col items-center justify-center text-center">
-              <div className="relative w-full md:w-auto">
-                <input
-                  type="file"
-                  accept="video/*"
-                  onChange={(e) => handleFileUpload(e, 'video')}
-                  className="absolute inset-0 opacity-0 cursor-pointer z-10"
-                  disabled={uploadingTarget !== null}
-                />
-                <button
-                  type="button"
-                  disabled={uploadingTarget !== null}
-                  className="w-full md:w-auto px-8 py-3 bg-neutral-800 hover:bg-neutral-700 text-white font-mono text-[10px] uppercase tracking-widest rounded-xl transition-all flex items-center justify-center gap-3 disabled:opacity-50"
-                >
-                  {uploadingTarget === 'video' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Video className="w-3.5 h-3.5" />}
-                  {uploadingTarget === 'video' ? 'Uploading...' : 'Browse Video'}
-                </button>
-              </div>
-            </div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Desktop / Landscape Video */}
+            <div className="bg-black/40 border border-white/10 rounded-2xl p-5 space-y-4 flex flex-col justify-between">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <Monitor className="w-4 h-4 text-neutral-300" />
+                    <div>
+                      <h4 className="text-xs font-mono uppercase tracking-widest text-white font-bold">Desktop (Landscape)</h4>
+                      <p className="text-[9px] font-mono text-neutral-500 uppercase tracking-widest">16:9 Wide Screens</p>
+                    </div>
+                  </div>
+                  {videoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setVideoUrl('')}
+                      className="text-[9px] font-mono uppercase tracking-widest text-red-400 hover:text-red-300 flex items-center gap-1"
+                    >
+                      <Trash2 className="w-3 h-3" /> Clear
+                    </button>
+                  )}
+                </div>
 
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="text-[10px] font-mono uppercase tracking-widest text-neutral-400">Video URL</label>
-                {videoUrl && (
+                <div className="relative">
+                  <input
+                    type="file"
+                    accept="video/*"
+                    onChange={(e) => handleFileUpload(e, 'video')}
+                    className="absolute inset-0 opacity-0 cursor-pointer z-10"
+                    disabled={uploadingTarget !== null}
+                  />
                   <button
                     type="button"
-                    onClick={() => setVideoUrl('')}
-                    className="text-[9px] font-mono uppercase tracking-widest text-red-400 hover:text-red-300 flex items-center gap-1"
+                    disabled={uploadingTarget !== null}
+                    className="w-full px-5 py-3 bg-neutral-800 hover:bg-neutral-700 text-white font-mono text-[10px] uppercase tracking-widest rounded-xl transition-all flex items-center justify-center gap-2.5 disabled:opacity-50"
                   >
-                    <Trash2 className="w-3 h-3" /> Clear
+                    {uploadingTarget === 'video' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                    {uploadingTarget === 'video' ? 'Uploading Desktop Video...' : 'Upload Desktop Video'}
                   </button>
-                )}
+                </div>
+
+                <div className="relative">
+                  <input
+                    value={videoUrl}
+                    onChange={(e) => setVideoUrl(e.target.value)}
+                    placeholder="Desktop video URL (https://...)"
+                    className="w-full bg-black border border-white/10 rounded-xl p-3 focus:border-white transition-colors outline-none font-mono text-[11px] pr-9"
+                  />
+                  {videoUrl && <CheckCircle2 className="w-4 h-4 text-emerald-400 absolute right-3 top-1/2 -translate-y-1/2" />}
+                </div>
               </div>
-              <div className="relative">
-                <input
-                  value={videoUrl}
-                  onChange={(e) => setVideoUrl(e.target.value)}
-                  placeholder="https://..."
-                  className="w-full bg-black border border-white/10 rounded-xl p-3.5 focus:border-white transition-colors outline-none font-mono text-xs pr-10"
-                />
-                {videoUrl && <CheckCircle2 className="w-4 h-4 text-emerald-400 absolute right-3.5 top-1/2 -translate-y-1/2" />}
+
+              {videoUrl ? (
+                <div className="aspect-video w-full bg-black border border-white/10 rounded-xl overflow-hidden">
+                  <video
+                    src={videoUrl}
+                    className="w-full h-full object-cover"
+                    autoPlay
+                    muted
+                    loop
+                    playsInline
+                  />
+                </div>
+              ) : (
+                <div className="aspect-video w-full bg-black/50 border border-dashed border-white/10 rounded-xl flex items-center justify-center text-[10px] font-mono uppercase tracking-widest text-neutral-600">
+                  No Desktop Video Set
+                </div>
+              )}
+            </div>
+
+            {/* Mobile / Portrait Video */}
+            <div className="bg-black/40 border border-white/10 rounded-2xl p-5 space-y-4 flex flex-col justify-between">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <Smartphone className="w-4 h-4 text-neutral-300" />
+                    <div>
+                      <h4 className="text-xs font-mono uppercase tracking-widest text-white font-bold">Mobile (Portrait)</h4>
+                      <p className="text-[9px] font-mono text-neutral-500 uppercase tracking-widest">9:16 Vertical Phones</p>
+                    </div>
+                  </div>
+                  {mobileVideoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setMobileVideoUrl('')}
+                      className="text-[9px] font-mono uppercase tracking-widest text-red-400 hover:text-red-300 flex items-center gap-1"
+                    >
+                      <Trash2 className="w-3 h-3" /> Clear
+                    </button>
+                  )}
+                </div>
+
+                <div className="relative">
+                  <input
+                    type="file"
+                    accept="video/*"
+                    onChange={(e) => handleFileUpload(e, 'mobileVideo')}
+                    className="absolute inset-0 opacity-0 cursor-pointer z-10"
+                    disabled={uploadingTarget !== null}
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingTarget !== null}
+                    className="w-full px-5 py-3 bg-neutral-800 hover:bg-neutral-700 text-white font-mono text-[10px] uppercase tracking-widest rounded-xl transition-all flex items-center justify-center gap-2.5 disabled:opacity-50"
+                  >
+                    {uploadingTarget === 'mobileVideo' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                    {uploadingTarget === 'mobileVideo' ? 'Uploading Mobile Video...' : 'Upload Portrait Mobile Video'}
+                  </button>
+                </div>
+
+                <div className="relative">
+                  <input
+                    value={mobileVideoUrl}
+                    onChange={(e) => setMobileVideoUrl(e.target.value)}
+                    placeholder="Mobile portrait video URL (https://...)"
+                    className="w-full bg-black border border-white/10 rounded-xl p-3 focus:border-white transition-colors outline-none font-mono text-[11px] pr-9"
+                  />
+                  {mobileVideoUrl && <CheckCircle2 className="w-4 h-4 text-emerald-400 absolute right-3 top-1/2 -translate-y-1/2" />}
+                </div>
               </div>
+
+              {mobileVideoUrl ? (
+                <div className="aspect-[9/16] max-h-64 mx-auto bg-black border border-white/10 rounded-xl overflow-hidden">
+                  <video
+                    src={mobileVideoUrl}
+                    className="w-full h-full object-cover"
+                    autoPlay
+                    muted
+                    loop
+                    playsInline
+                  />
+                </div>
+              ) : (
+                <div className="aspect-[9/16] max-h-64 w-36 mx-auto bg-black/50 border border-dashed border-white/10 rounded-xl flex items-center justify-center text-center px-3 text-[9px] font-mono uppercase tracking-widest text-neutral-600">
+                  No Portrait Video Set
+                </div>
+              )}
             </div>
           </div>
-
-          {videoUrl && (
-            <div className="aspect-video w-full bg-black border border-white/5 rounded-2xl overflow-hidden relative">
-              <video
-                src={videoUrl}
-                className="w-full h-full object-cover opacity-75"
-                autoPlay
-                muted
-                loop
-                playsInline
-              />
-            </div>
-          )}
         </div>
 
         <hr className="border-white/5" />

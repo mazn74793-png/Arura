@@ -4,6 +4,7 @@ import { Product } from '../types';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { cn } from '../lib/utils';
 import { formatPrice } from '../lib/currency';
 import SwipeableGallery from './SwipeableGallery';
@@ -16,8 +17,9 @@ interface QuickViewProps {
 }
 
 export default function QuickView({ product, isOpen, onClose }: QuickViewProps) {
+  const navigate = useNavigate();
   const { addToCart, setIsCartOpen } = useCart();
-  const { wishlist, toggleWishlist } = useAuth();
+  const { wishlist, toggleWishlist, user } = useAuth();
   const [selectedSize, setSelectedSize] = useState(product.sizes[0] || '');
   const [selectedColor, setSelectedColor] = useState(product.colors?.[0]?.name || '');
   const [activeImageIndex, setActiveImageIndex] = useState(0);
@@ -25,10 +27,12 @@ export default function QuickView({ product, isOpen, onClose }: QuickViewProps) 
 
   useEffect(() => {
     if (isOpen) {
+      setSelectedSize(product.sizes[0] || '');
+      setSelectedColor(product.colors?.[0]?.name || '');
       setActiveImageIndex(0);
       setIsZoomOpen(false);
     }
-  }, [isOpen]);
+  }, [isOpen, product]);
 
   if (!isOpen) return null;
 
@@ -166,7 +170,14 @@ export default function QuickView({ product, isOpen, onClose }: QuickViewProps) 
                 {product.status === 'sold' ? 'Sold Out' : 'Add to Bag'}
               </button>
               <button 
-                onClick={() => toggleWishlist(product.id)}
+                onClick={() => {
+                  if (!user) {
+                    onClose();
+                    navigate('/auth');
+                  } else {
+                    toggleWishlist(product.id);
+                  }
+                }}
                 className={cn(
                   "px-6 border transition-all duration-300",
                   wishlist.includes(product.id) ? "bg-white text-black border-white" : "border-white/10 text-white"

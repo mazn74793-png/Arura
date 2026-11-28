@@ -4,12 +4,13 @@ import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { Product, Gender } from '../types';
 import { motion, AnimatePresence } from 'motion/react';
-import { ChevronLeft, Plus, Minus, Info, ShoppingBag, Heart } from 'lucide-react';
+import { ChevronLeft, Plus, Minus, Info, ShoppingBag, Heart, CheckCircle2, AlertCircle } from 'lucide-react';
 import { cn } from '../lib/utils';
 import ProductReviews from '../components/ProductReviews';
 import SwipeableGallery from '../components/SwipeableGallery';
 import ImageZoomModal from '../components/ImageZoomModal';
 import { formatPrice } from '../lib/currency';
+import { updatePageSEO, resolveAbsoluteUrl } from '../lib/seo';
 
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
@@ -17,7 +18,7 @@ import { useAuth } from '../context/AuthContext';
 export default function ProductDetailsPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { addToCart, setIsCartOpen } = useCart();
+  const { addToCart, setIsCartOpen, cart } = useCart();
   const { wishlist, toggleWishlist, user } = useAuth();
   const [product, setProduct] = useState<Product | null>(null);
   const [loading, setLoading] = useState(true);
@@ -75,6 +76,39 @@ export default function ProductDetailsPage() {
     fetchProduct();
   }, [id]);
 
+  useEffect(() => {
+    if (!product) return;
+    updatePageSEO({
+      title: `${product.name} – Aurora Brand (Arura)`,
+      description:
+        product.description ||
+        `Shop ${product.name} (${product.category}) from Aurora Brand for ${formatPrice(product.price)}.`,
+      image: product.images?.[0],
+      jsonLd: {
+        '@context': 'https://schema.org',
+        '@type': 'Product',
+        name: product.name,
+        description: product.description || `${product.name} from Aurora Brand.`,
+        image: (product.images || []).map(resolveAbsoluteUrl),
+        brand: {
+          '@type': 'Brand',
+          name: 'Aurora Brand',
+        },
+        category: product.category,
+        offers: {
+          '@type': 'Offer',
+          priceCurrency: 'EGP',
+          price: product.price,
+          availability:
+            product.status === 'sold'
+              ? 'https://schema.org/OutOfStock'
+              : 'https://schema.org/InStock',
+          url: window.location.href,
+        },
+      },
+    });
+  }, [product]);
+
   const handleAddToCart = () => {
     if (!product) return;
     if (!selectedSize) {
@@ -103,8 +137,16 @@ export default function ProductDetailsPage() {
   );
 
   if (!product) return (
-    <div className="h-screen bg-black flex items-center justify-center font-mono text-[10px] uppercase tracking-widest text-red-500">
-      Product not found
+    <div className="h-screen bg-black flex flex-col items-center justify-center gap-6 px-6 text-center">
+      <p className="font-mono text-xs uppercase tracking-widest text-neutral-400">
+        Product not found or no longer available
+      </p>
+      <button
+        onClick={() => navigate('/shop')}
+        className="px-8 py-3 bg-white text-black font-mono text-[10px] font-bold uppercase tracking-widest hover:bg-neutral-200 transition-colors"
+      >
+        Back to Collection
+      </button>
     </div>
   );
 
@@ -119,16 +161,22 @@ export default function ProductDetailsPage() {
         </button>
         <div className="cursor-pointer" onClick={() => navigate('/')}>
           {logoUrl ? (
-            <img src={logoUrl} alt="Logo" className="h-6 md:h-8 w-auto brightness-200" />
+            <img src={logoUrl} alt="Aurora Brand Logo" className="h-6 md:h-8 w-auto brightness-200" />
           ) : (
             <div className="text-xl md:text-2xl font-display tracking-tighter uppercase">AURORA</div>
           )}
         </div>
         <button 
           onClick={() => setIsCartOpen(true)}
-          className="p-2 text-neutral-500 hover:text-white transition-colors"
+          className="relative p-2 text-neutral-400 hover:text-white transition-colors"
+          aria-label="Open bag"
         >
           <ShoppingBag className="w-5 h-5" />
+          {cart.length > 0 && (
+            <span className="absolute -top-0.5 -right-0.5 w-4 h-4 bg-white text-black text-[8px] font-bold rounded-full flex items-center justify-center tabular-nums">
+              {cart.length}
+            </span>
+          )}
         </button>
       </nav>
 
@@ -411,10 +459,11 @@ export default function ProductDetailsPage() {
             className="fixed bottom-6 right-6 z-[999] max-w-sm w-full bg-neutral-900 border border-white/10 px-6 py-4 flex items-center justify-between gap-4 shadow-2xl rounded-xl backdrop-blur-xl"
           >
             <div className="flex items-center gap-3">
-              <div className={cn(
-                "w-2 h-2 rounded-full animate-pulse",
-                toast.type === 'success' ? "bg-green-500 shadow-[0_0_8px_#22c55e]" : "bg-red-500 shadow-[0_0_8px_#ef4444]"
-              )} />
+              {toast.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+              )}
               <p className="text-[10px] font-mono uppercase tracking-widest text-neutral-200">{toast.message}</p>
             </div>
             <button 
