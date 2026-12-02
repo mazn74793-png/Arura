@@ -4,6 +4,7 @@ import { db, auth } from '../../lib/firebase';
 import { Shield, UserPlus, Trash2, Mail, Loader2, CheckCircle2, AlertCircle, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { motion } from 'motion/react';
+import { useStore } from '../../context/StoreContext';
 
 interface AuroraUser {
   uid: string;
@@ -14,6 +15,7 @@ interface AuroraUser {
 }
 
 export default function AdminManagement() {
+  const { refreshSettings } = useStore();
   const [admins, setAdmins] = useState<AuroraUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [emailInput, setEmailInput] = useState('');
@@ -101,6 +103,7 @@ export default function AdminManagement() {
       setMessage({ text: `Access granted to ${email}`, type: 'success' });
       setEmailInput('');
       fetchAdmins();
+      void refreshSettings();
     } catch (error) {
       console.error(error);
       setMessage({ text: 'Failed to update permissions.', type: 'error' });
@@ -141,6 +144,7 @@ export default function AdminManagement() {
       setConfirmRevokeUid(null);
       setMessage({ text: 'Admin privileges revoked.', type: 'success' });
       fetchAdmins();
+      void refreshSettings();
     } catch (error) {
       console.error(error);
       setMessage({ text: 'Operation failed. Unauthorized.', type: 'error' });

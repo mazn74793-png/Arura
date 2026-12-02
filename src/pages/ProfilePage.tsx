@@ -9,9 +9,12 @@ import { Product } from '../types';
 import { handleFirestoreError, OperationType } from '../lib/firestoreErrorHandler';
 import { cn } from '../lib/utils';
 import { formatPrice } from '../lib/currency';
+import { optimizeImageUrl } from '../lib/media';
+import { useStore } from '../context/StoreContext';
 
 export default function ProfilePage() {
   const { profile, logout, wishlist, toggleWishlist, isAdmin } = useAuth();
+  const { getCachedProduct } = useStore();
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<'wishlist' | 'orders' | 'admin'>(isAdmin ? 'admin' : 'wishlist');
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -39,12 +42,23 @@ export default function ProfilePage() {
       try {
         // Fetch Wishlist Details (Optimized with parallel direct lookups)
         if (wishlist.length > 0) {
-          const docPromises = wishlist.map(id => getDoc(doc(db, 'products', id)));
-          const docSnaps = await Promise.all(docPromises);
-          const prodsArr = docSnaps
-            .filter(snap => snap.exists())
-            .map(snap => ({ ...snap.data(), id: snap.id } as Product));
-          setWishlistProducts(prodsArr);
+          const fromCache: Product[] = [];
+          const missingIds: string[] = [];
+          for (const pid of wishlist) {
+            const found = getCachedProduct(pid);
+            if (found) fromCache.push(found);
+            else missingIds.push(pid);
+          }
+
+          if (missingIds.length === 0) {
+            setWishlistProducts(fromCache);
+          } else {
+            const docSnaps = await Promise.all(missingIds.map((pid) => getDoc(doc(db, 'products', pid))));
+            const fetched = docSnaps
+              .filter((snap) => snap.exists())
+              .map((snap) => ({ ...snap.data(), id: snap.id } as Product));
+            setWishlistProducts([...fromCache, ...fetched]);
+          }
         } else {
           setWishlistProducts([]);
         }
@@ -196,9 +210,11 @@ export default function ProfilePage() {
                         <div key={product.id} className="group space-y-4">
                           <div className="aspect-[3/4] bg-neutral-900 overflow-hidden relative border border-white/5">
                             <img 
-                              src={product.images[0]} 
+                              src={optimizeImageUrl(product.images[0])} 
                               alt={product.name} 
-                              className="w-full h-full object-cover brightness-75 group-hover:scale-105 transition-all duration-1000"
+                              loading="lazy"
+                              decoding="async"
+                              className="w-full h-full object-cover brightness-75 group-hover:scale-105 transition-transform duration-500"
                               onClick={() => navigate(`/product/${product.id}`)}
                               referrerPolicy="no-referrer"
                             />

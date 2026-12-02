@@ -17,7 +17,7 @@ import {
   deleteDoc
 } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
-import { handleFirestoreError, OperationType } from '../lib/firestoreErrorHandler';
+import { useStore } from './StoreContext';
 
 interface UserProfile {
   uid: string;
@@ -41,30 +41,18 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { settings } = useStore();
+  const adminEmails = settings.adminEmails;
   const [user, setUser] = useState<FirebaseUser | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [wishlist, setWishlist] = useState<string[]>([]);
-  const [adminEmails, setAdminEmails] = useState<string[]>([]);
   const unsubWishlistRef = useRef<(() => void) | null>(null);
 
-  const adminEmailsRef = useRef<string[]>([]);
-
-  // 1. Dedicated Settings Listener
+  const adminEmailsRef = useRef<string[]>(adminEmails);
   useEffect(() => {
-    const settingsRef = doc(db, 'settings', 'global');
-    const unsubSettings = onSnapshot(settingsRef, (snap) => {
-      if (snap.exists()) {
-        const emails = snap.data().adminEmails || [];
-        const formatted = emails.map((e: string) => e.trim().toLowerCase());
-        setAdminEmails(formatted);
-        adminEmailsRef.current = formatted;
-      }
-    }, (error) => {
-      console.warn("Settings listener failed:", error);
-    });
-    return () => unsubSettings();
-  }, []);
+    adminEmailsRef.current = adminEmails;
+  }, [adminEmails]);
 
   // 1. Auth State and Profile Sync
   useEffect(() => {

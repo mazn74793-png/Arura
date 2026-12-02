@@ -3,6 +3,7 @@ import { X, Plus, Minus, ShoppingBag, Trash2 } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useNavigate } from 'react-router-dom';
 import { formatPrice } from '../lib/currency';
+import { optimizeImageUrl } from '../lib/media';
 
 export default function CartDrawer() {
   const { cart, removeFromCart, updateQuantity, isCartOpen, setIsCartOpen, cartTotal } = useCart();
@@ -17,6 +18,7 @@ export default function CartDrawer() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
             onClick={() => setIsCartOpen(false)}
             className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100]"
           />
@@ -26,7 +28,7 @@ export default function CartDrawer() {
             initial={{ x: '100%' }}
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
-            transition={{ type: 'spring', damping: 25, stiffness: 200 }}
+            transition={{ type: 'spring', damping: 30, stiffness: 320 }}
             className="fixed right-0 top-0 h-full w-full max-w-md bg-black border-l border-white/10 z-[101] flex flex-col shadow-2xl"
           >
             {/* Header */}
@@ -60,10 +62,10 @@ export default function CartDrawer() {
                 </div>
               ) : (
                 cart.map((item, index) => (
-                  <div key={`${item.productId}-${item.size}`} className="flex gap-4 group">
-                    <div className="w-24 aspect-[3/4] bg-neutral-900 overflow-hidden relative border border-white/5">
+                  <div key={`${item.productId}-${item.size}-${item.color || ''}`} className="flex gap-4 group">
+                    <div className="w-24 aspect-[3/4] bg-neutral-900 overflow-hidden relative border border-white/5 shrink-0">
                       {item.image && (
-                         <img src={item.image} alt={item.name} className="w-full h-full object-cover group-hover:scale-105 transition-all duration-500" />
+                         <img src={optimizeImageUrl(item.image)} alt={item.name} loading="lazy" decoding="async" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
                       )}
                     </div>
                     <div className="flex-1 space-y-3">

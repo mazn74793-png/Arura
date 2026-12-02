@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { collection, addDoc, serverTimestamp, doc, getDoc } from 'firebase/firestore';
+import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { motion } from 'motion/react';
 import { ChevronLeft, ShoppingBag, CheckCircle2, Trash2, Copy, Check } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
+import { useStore } from '../context/StoreContext';
 import { formatPrice } from '../lib/currency';
 import { sendOrderEmails } from '../lib/email';
 
@@ -24,9 +25,10 @@ export default function CheckoutPage() {
   const [isSuccess, setIsSuccess] = useState(false);
   const [orderId, setOrderId] = useState<string | null>(null);
   const [copiedOrderId, setCopiedOrderId] = useState(false);
-  const [socialLinks, setSocialLinks] = useState({ whatsapp: '' });
-  const [automationEmail, setAutomationEmail] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const { settings } = useStore();
+  const socialLinks = settings.socialLinks;
+  const automationEmail = settings.automationEmail;
 
   useEffect(() => {
     if (profile) {
@@ -37,25 +39,6 @@ export default function CheckoutPage() {
       }));
     }
   }, [profile]);
-
-  useEffect(() => {
-    async function fetchSettings() {
-      try {
-        const docRef = doc(db, 'settings', 'global');
-        const docSnap = await getDoc(docRef);
-        if (docSnap.exists()) {
-          const data = docSnap.data();
-          setAutomationEmail(data.automationEmail || '');
-          if (data.socialLinks) {
-            setSocialLinks(prev => ({ ...prev, ...data.socialLinks }));
-          }
-        }
-      } catch (error) {
-        console.error('Error fetching settings:', error);
-      }
-    }
-    fetchSettings();
-  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

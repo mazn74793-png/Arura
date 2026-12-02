@@ -1,7 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { collection, query, getDocs, orderBy, doc, getDoc } from 'firebase/firestore';
-import { db } from '../lib/firebase';
-import { Product, Category } from '../types';
+import { Category } from '../types';
 import ProductCard from '../components/ProductCard';
 import LegalModal, { LegalTopic } from '../components/LegalModal';
 import { motion, AnimatePresence } from 'motion/react';
@@ -9,11 +7,12 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ShoppingBag, ChevronLeft, Search, X, User } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
+import { useStore } from '../context/StoreContext';
 import { updatePageSEO, resolveAbsoluteUrl } from '../lib/seo';
+import { optimizeImageUrl } from '../lib/media';
 
 export default function ShopPage() {
-  const [allProducts, setAllProducts] = useState<Product[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { settings, products: allProducts, productsLoading: loading } = useStore();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialCat = (searchParams.get('category') as Category | 'all') || 'all';
   const initialSearch = searchParams.get('q') || '';
@@ -23,15 +22,15 @@ export default function ShopPage() {
   const [statusFilter, setStatusFilter] = useState<string>(initialStatus);
   const [searchQuery, setSearchQuery] = useState(initialSearch);
   const [isSearchOpen, setIsSearchOpen] = useState(Boolean(initialSearch));
-
-  const [logoUrl, setLogoUrl] = useState<string | null>(null);
-  const [socialLinks, setSocialLinks] = useState<{ instagram?: string; facebook?: string; whatsapp?: string } | null>(null);
-  const [contactEmail, setContactEmail] = useState<string>('');
   const [legalTopic, setLegalTopic] = useState<LegalTopic>(null);
 
   const navigate = useNavigate();
   const { setIsCartOpen, cart } = useCart();
   const { user, isAdmin } = useAuth();
+
+  const logoUrl = optimizeImageUrl(settings.logoUrl);
+  const socialLinks = settings.socialLinks;
+  const contactEmail = settings.contactEmail;
 
   const categories: { id: Category | 'all'; label: string }[] = [
     { id: 'all', label: 'All' },
@@ -55,61 +54,21 @@ export default function ShopPage() {
     setStatusFilter(stParam);
   }, [searchParams]);
 
-  useEffect(() => {
-    async function fetchSettings() {
-      try {
-        const docRef = doc(db, 'settings', 'global');
-        const docSnap = await getDoc(docRef);
-        if (docSnap.exists()) {
-          const data = docSnap.data();
-          if (data.logoUrl) setLogoUrl(data.logoUrl);
-          if (data.socialLinks) setSocialLinks(data.socialLinks);
-          if (data.contactEmail) setContactEmail(data.contactEmail);
-        }
-      } catch (error) {
-        console.error(error);
-      }
-    }
-    fetchSettings();
-  }, []);
-
-  useEffect(() => {
-    async function fetchProducts() {
-      setLoading(true);
-      try {
-        const productsRef = collection(db, 'products');
-        const q = query(productsRef, orderBy('createdAt', 'desc'));
-        const querySnapshot = await getDocs(q);
-        const productsData = querySnapshot.docs.map(d => ({
-          id: d.id,
-          ...d.data()
-        })) as Product[];
-        setAllProducts(productsData);
-      } catch (error) {
-        console.error('Error fetching products:', error);
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    fetchProducts();
-  }, []);
-
   const products = useMemo(() => {
     let list = allProducts;
 
     if (activeCategory !== 'all') {
-      list = list.filter(p => p.category === activeCategory);
+      list = list.filter((p) => p.category === activeCategory);
     }
 
     if (statusFilter) {
-      list = list.filter(p => p.status === statusFilter);
+      list = list.filter((p) => p.status === statusFilter);
     }
 
     if (searchQuery.trim()) {
       const qLower = searchQuery.toLowerCase().trim();
       list = list.filter(
-        p =>
+        (p) =>
           p.name.toLowerCase().includes(qLower) ||
           p.category.toLowerCase().includes(qLower) ||
           (p.description && p.description.toLowerCase().includes(qLower))
@@ -124,7 +83,7 @@ export default function ShopPage() {
     const categoryLabel =
       activeCategory === 'all'
         ? 'Full Collection'
-        : categories.find(c => c.id === activeCategory)?.label || activeCategory;
+        : categories.find((c) => c.id === activeCategory)?.label || activeCategory;
 
     updatePageSEO({
       title: `${categoryLabel} – Aurora Brand (Arura)`,
@@ -160,7 +119,7 @@ export default function ShopPage() {
   return (
     <div className="min-h-screen bg-black text-white selection:bg-white selection:text-black">
       {/* Navbar */}
-      <nav className="sticky top-0 z-40 bg-black/80 backdrop-blur-md border-b border-white/5 p-4 md:p-6 flex justify-between items-center">
+      <nav className="sticky top-0 z-40 bg-black/85 backdrop-blur-md border-b border-white/5 p-4 md:p-6 flex justify-between items-center">
         <div className="flex items-center gap-4">
           <button
             onClick={() => navigate('/')}
@@ -221,9 +180,10 @@ export default function ShopPage() {
       <AnimatePresence>
         {isSearchOpen && (
           <motion.div
-            initial={{ opacity: 0, y: -20 }}
+            initial={{ opacity: 0, y: -12 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -20 }}
+            exit={{ opacity: 0, y: -12 }}
+            transition={{ duration: 0.15 }}
             className="fixed top-[65px] md:top-[81px] inset-x-0 bg-black border-b border-white/10 z-30 p-6"
           >
             <div className="max-w-3xl mx-auto relative">
@@ -258,7 +218,7 @@ export default function ShopPage() {
               <button
                 key={cat.id}
                 onClick={() => handleCategoryChange(cat.id)}
-                className={`flex-none px-6 md:px-8 py-3 text-[8px] md:text-[10px] font-mono uppercase tracking-[0.3em] transition-all duration-500 border whitespace-nowrap ${
+                className={`flex-none px-6 md:px-8 py-3 text-[8px] md:text-[10px] font-mono uppercase tracking-[0.3em] transition-colors duration-200 border whitespace-nowrap ${
                   activeCategory === cat.id && !statusFilter
                     ? 'bg-white text-black border-white font-bold'
                     : 'bg-transparent text-neutral-500 border-white/5 hover:border-white/20'
@@ -287,11 +247,15 @@ export default function ShopPage() {
           )}
         </div>
 
-        {loading ? (
-          <div className="h-96 flex items-center justify-center">
-            <span className="font-mono text-[10px] uppercase tracking-[0.5em] text-neutral-500 animate-pulse">
-              Loading Collection...
-            </span>
+        {loading && allProducts.length === 0 ? (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-4 md:gap-x-8 gap-y-12 md:gap-y-20">
+            {[0, 1, 2, 3, 4, 5, 6, 7].map((idx) => (
+              <div key={idx} className="space-y-4 animate-pulse">
+                <div className="h-3 w-24 bg-neutral-900" />
+                <div className="aspect-[3/4] bg-neutral-900 border border-white/5" />
+                <div className="h-3 w-3/4 bg-neutral-900" />
+              </div>
+            ))}
           </div>
         ) : products.length === 0 ? (
           <div className="h-96 flex flex-col items-center justify-center space-y-6">
@@ -312,21 +276,18 @@ export default function ShopPage() {
             </button>
           </div>
         ) : (
-          <motion.div
-            layout
-            className="grid grid-cols-2 lg:grid-cols-4 gap-x-4 md:gap-x-8 gap-y-12 md:gap-y-20"
-          >
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-4 md:gap-x-8 gap-y-12 md:gap-y-20">
             {products.map((product, i) => (
               <ProductCard key={product.id} product={product} index={i} />
             ))}
-          </motion.div>
+          </div>
         )}
       </main>
 
       <footer className="py-20 border-t border-white/5 flex flex-col items-center gap-6">
         <div className="flex flex-col items-center gap-2 cursor-pointer" onClick={() => navigate('/')}>
           {logoUrl ? (
-            <img src={logoUrl} alt="Aurora Brand Logo" className="h-8 md:h-12 w-auto opacity-50 hover:opacity-100 transition-opacity" />
+            <img src={logoUrl} alt="Aurora Brand Logo" loading="lazy" className="h-8 md:h-12 w-auto opacity-50 hover:opacity-100 transition-opacity" />
           ) : (
             <div className="text-xl md:text-2xl font-display tracking-tighter uppercase opacity-50">AURORA</div>
           )}

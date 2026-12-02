@@ -31,6 +31,7 @@ import { uploadToCloudinary } from '../../lib/cloudinary';
 import { motion, AnimatePresence } from 'motion/react';
 import { formatPrice } from '../../lib/currency';
 import { sendNewDropEmail } from '../../lib/email';
+import { useStore } from '../../context/StoreContext';
 
 const CATEGORY_OPTIONS: { id: Category; label: string }[] = [
   { id: 'shirt', label: 'Shirts' },
@@ -45,6 +46,7 @@ const CATEGORY_OPTIONS: { id: Category; label: string }[] = [
 ];
 
 export default function ProductManagement() {
+  const { refreshProducts } = useStore();
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -194,6 +196,7 @@ export default function ProductManagement() {
       setEditingProduct(null);
       resetForm();
       fetchProducts();
+      void refreshProducts();
     } catch (error) {
       console.error(error);
       showToast('Action failed. Check permissions or input values.', 'error');
@@ -252,6 +255,7 @@ export default function ProductManagement() {
       setConfirmDeleteId(null);
       showToast('Piece removed from archive.', 'success');
       fetchProducts();
+      void refreshProducts();
     } catch (error) {
       console.error(error);
       showToast('Delete failed. Unauthorized.', 'error');

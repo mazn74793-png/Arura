@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { optimizeImageUrl } from '../lib/media';
 
 interface ImageZoomModalProps {
   images: string[];
@@ -255,7 +256,8 @@ export default function ImageZoomModal({
     }
   };
 
-  const currentSrc = images[activeIndex] || images[0] || '';
+  const rawCurrentSrc = images[activeIndex] || images[0] || '';
+  const currentSrc = rawCurrentSrc;
 
   return (
     <AnimatePresence>
@@ -372,8 +374,10 @@ export default function ImageZoomModal({
                   )}
                 >
                   <img
-                    src={img}
+                    src={optimizeImageUrl(img)}
                     alt={`${alt} ${idx + 1}`}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
                     referrerPolicy="no-referrer"
                   />

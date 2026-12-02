@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { Routes, Route, Link, useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
@@ -17,11 +17,20 @@ import {
 } from 'lucide-react';
 import { auth, db } from '../../lib/firebase';
 import { signOut } from 'firebase/auth';
-import ProductManagement from './ProductManagement';
-import OrderManagement from './OrderManagement';
-import AdminManagement from './AdminManagement';
-import SettingsManagement from './SettingsManagement';
 import { cn } from '../../lib/utils';
+
+const ProductManagement = lazy(() => import('./ProductManagement'));
+const OrderManagement = lazy(() => import('./OrderManagement'));
+const AdminManagement = lazy(() => import('./AdminManagement'));
+const SettingsManagement = lazy(() => import('./SettingsManagement'));
+
+function AdminTabFallback() {
+  return (
+    <div className="py-24 flex items-center justify-center font-mono text-[10px] uppercase tracking-[0.4em] text-neutral-500 animate-pulse">
+      Loading...
+    </div>
+  );
+}
 
 export default function AdminDashboard() {
   const { isAdmin, loading } = useAuth();
@@ -71,6 +80,7 @@ export default function AdminDashboard() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
             onClick={() => setIsSidebarOpen(false)}
             className="fixed inset-0 z-40 bg-black/80 backdrop-blur-sm lg:hidden"
           />
@@ -80,7 +90,7 @@ export default function AdminDashboard() {
       {/* Sidebar */}
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-[60] w-64 md:w-72 bg-neutral-950 border-r border-white/10 transition-transform duration-300 ease-out lg:relative lg:translate-x-0 flex flex-col h-screen',
+          'fixed inset-y-0 left-0 z-[60] w-64 md:w-72 bg-neutral-950 border-r border-white/10 transition-transform duration-200 ease-out lg:relative lg:translate-x-0 flex flex-col h-screen',
           !isSidebarOpen && '-translate-x-full pointer-events-none lg:pointer-events-auto'
         )}
       >
@@ -225,63 +235,15 @@ export default function AdminDashboard() {
         </header>
 
         <div className="p-4 md:p-8 overflow-y-auto custom-scrollbar flex-1">
-          <AnimatePresence mode="wait">
-            <Routes location={location} key={location.pathname}>
+          <Suspense fallback={<AdminTabFallback />}>
+            <Routes location={location}>
               <Route path="/" element={<Navigate to="/admin/products" replace />} />
-              <Route
-                path="/products"
-                element={
-                  <motion.div
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -8 }}
-                    transition={{ duration: 0.2 }}
-                  >
-                    <ProductManagement />
-                  </motion.div>
-                }
-              />
-              <Route
-                path="/orders"
-                element={
-                  <motion.div
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -8 }}
-                    transition={{ duration: 0.2 }}
-                  >
-                    <OrderManagement />
-                  </motion.div>
-                }
-              />
-              <Route
-                path="/staff"
-                element={
-                  <motion.div
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -8 }}
-                    transition={{ duration: 0.2 }}
-                  >
-                    <AdminManagement />
-                  </motion.div>
-                }
-              />
-              <Route
-                path="/settings"
-                element={
-                  <motion.div
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -8 }}
-                    transition={{ duration: 0.2 }}
-                  >
-                    <SettingsManagement />
-                  </motion.div>
-                }
-              />
+              <Route path="/products" element={<ProductManagement />} />
+              <Route path="/orders" element={<OrderManagement />} />
+              <Route path="/staff" element={<AdminManagement />} />
+              <Route path="/settings" element={<SettingsManagement />} />
             </Routes>
-          </AnimatePresence>
+          </Suspense>
         </div>
       </main>
     </div>

@@ -4,6 +4,8 @@ import 'firebase/firestore';
 import {
   initializeFirestore,
   getFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   doc,
   getDocFromServer,
   setLogLevel,
@@ -16,14 +18,16 @@ const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 // Silence verbose internal warnings
 setLogLevel('error');
 
-// Using initializeFirestore instead of getFirestore to enable long-polling
-// This helps bypass connection issues in restricted network environments (previews)
+// Enable IndexedDB offline persistence + smart auto-detect transport (fast WebChannel on real devices, long-polling only where required)
 let db: Firestore;
 try {
   db = initializeFirestore(
     app,
     {
-      experimentalForceLongPolling: true,
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+      experimentalAutoDetectLongPolling: true,
     },
     firebaseConfig.firestoreDatabaseId
   );
@@ -34,13 +38,19 @@ try {
 export { db };
 export const auth = getAuth(app);
 
-// Connectivity check
+// Deferred non-blocking connectivity check so initial storefront reads get full priority
 async function testConnection() {
   try {
-    const testDoc = await getDocFromServer(doc(db, 'test', 'connection'));
-    console.log("Firestore Connected successfully", testDoc.exists());
+    await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    console.error("Firestore connection failed:", error);
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Firestore connection failed:', error);
+    }
   }
 }
-testConnection();
+
+if (typeof window !== 'undefined') {
+  window.setTimeout(() => {
+    void testConnection();
+  }, 1500);
+}

@@ -5,8 +5,10 @@ import { Save, Video, Upload, CheckCircle2, AlertCircle, Loader2, Globe, X, Tras
 import { uploadToCloudinary } from '../../lib/cloudinary';
 import { motion, AnimatePresence } from 'motion/react';
 import { fetchEmailServiceStatus, sendTestEmail, type EmailServiceStatus } from '../../lib/email';
+import { useStore } from '../../context/StoreContext';
 
 export default function SettingsManagement() {
+  const { refreshSettings } = useStore();
   const [videoUrl, setVideoUrl] = useState('');
   const [mobileVideoUrl, setMobileVideoUrl] = useState('');
   const [logoUrl, setLogoUrl] = useState('');
@@ -106,6 +108,7 @@ export default function SettingsManagement() {
         automationEmail: automationEmail.trim(),
         updatedAt: serverTimestamp()
       }, { merge: true });
+      await refreshSettings();
       showToast('Settings updated successfully.', 'success');
     } catch (error) {
       console.error(error);

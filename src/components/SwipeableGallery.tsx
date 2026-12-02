@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { ZoomIn } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { optimizeImageUrl } from '../lib/media';
 
 interface SwipeableGalleryProps {
   images: string[];
@@ -205,8 +206,11 @@ export default function SwipeableGallery({
         {images.map((src, idx) => (
           <div key={`${src}-${idx}`} className="w-full h-full flex-shrink-0">
             <img
-              src={src}
+              src={optimizeImageUrl(src)}
               alt={`${alt} ${images.length > 1 ? `(${idx + 1}/${images.length})` : ''}`}
+              loading={idx === safeIndex ? 'eager' : 'lazy'}
+              decoding="async"
+              fetchPriority={idx === 0 ? 'high' : 'auto'}
               draggable={false}
               referrerPolicy="no-referrer"
               className={cn(

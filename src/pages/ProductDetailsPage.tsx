@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
@@ -6,75 +6,84 @@ import { Product, Gender } from '../types';
 import { motion, AnimatePresence } from 'motion/react';
 import { ChevronLeft, Plus, Minus, Info, ShoppingBag, Heart, CheckCircle2, AlertCircle } from 'lucide-react';
 import { cn } from '../lib/utils';
-import ProductReviews from '../components/ProductReviews';
 import SwipeableGallery from '../components/SwipeableGallery';
-import ImageZoomModal from '../components/ImageZoomModal';
 import { formatPrice } from '../lib/currency';
 import { updatePageSEO, resolveAbsoluteUrl } from '../lib/seo';
-
+import { optimizeImageUrl } from '../lib/media';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
+import { useStore } from '../context/StoreContext';
+
+const ImageZoomModal = lazy(() => import('../components/ImageZoomModal'));
+const ProductReviews = lazy(() => import('../components/ProductReviews'));
 
 export default function ProductDetailsPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { addToCart, setIsCartOpen, cart } = useCart();
   const { wishlist, toggleWishlist, user } = useAuth();
-  const [product, setProduct] = useState<Product | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [selectedSize, setSelectedSize] = useState<string>('');
-  const [selectedColor, setSelectedColor] = useState<string>('');
-  const [selectedGender, setSelectedGender] = useState<Gender>('man');
+  const { settings, getCachedProduct } = useStore();
+
+  const cachedProduct = id ? getCachedProduct(id) : undefined;
+
+  const [product, setProduct] = useState<Product | null>(cachedProduct || null);
+  const [loading, setLoading] = useState<boolean>(!cachedProduct);
+  const [selectedSize, setSelectedSize] = useState<string>(cachedProduct?.sizes?.[0] || '');
+  const [selectedColor, setSelectedColor] = useState<string>(cachedProduct?.colors?.[0]?.name || '');
+  const [selectedGender, setSelectedGender] = useState<Gender>(
+    cachedProduct && cachedProduct.gender !== 'unisex' ? cachedProduct.gender : 'man'
+  );
   const [quantity, setQuantity] = useState(1);
-  const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const [activeImageIndex, setActiveImageIndex] = useState(0);
+  const [isZoomOpen, setIsZoomOpen] = useState(false);
+
+  const logoUrl = optimizeImageUrl(settings.logoUrl);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 4000);
   };
-  const [activeImageIndex, setActiveImageIndex] = useState(0);
-  const [isZoomOpen, setIsZoomOpen] = useState(false);
 
   useEffect(() => {
-    async function fetchSettings() {
-      try {
-        const docRef = doc(db, 'settings', 'global');
-        const docSnap = await getDoc(docRef);
-        if (docSnap.exists() && docSnap.data().logoUrl) {
-          setLogoUrl(docSnap.data().logoUrl);
-        }
-      } catch (error) {
-        console.error(error);
-      }
+    if (cachedProduct) {
+      setProduct(cachedProduct);
+      setSelectedSize((prev) => prev || cachedProduct.sizes[0] || '');
+      setSelectedColor((prev) => prev || cachedProduct.colors?.[0]?.name || '');
+      setSelectedGender(cachedProduct.gender !== 'unisex' ? cachedProduct.gender : 'man');
+      setLoading(false);
     }
-    fetchSettings();
-  }, []);
+  }, [cachedProduct]);
 
   useEffect(() => {
+    let active = true;
     async function fetchProduct() {
       if (!id) return;
-      setLoading(true);
+      if (!cachedProduct) setLoading(true);
       try {
         const docRef = doc(db, 'products', id);
         const docSnap = await getDoc(docRef);
-        if (docSnap.exists()) {
+        if (active && docSnap.exists()) {
           const data = docSnap.data() as Product;
-          setProduct({ ...data, id: docSnap.id });
-          setSelectedSize(data.sizes[0] || '');
+          const fresh = { ...data, id: docSnap.id };
+          setProduct(fresh);
+          setSelectedSize((prev) => prev || data.sizes[0] || '');
           if (data.colors && data.colors.length > 0) {
-            setSelectedColor(data.colors[0].name);
+            setSelectedColor((prev) => prev || data.colors![0].name);
           }
           setSelectedGender(data.gender !== 'unisex' ? data.gender : 'man');
         }
       } catch (error) {
-        console.error("Error fetching product:", error);
+        console.error('Error fetching product:', error);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     }
     fetchProduct();
-  }, [id]);
+    return () => {
+      active = false;
+    };
+  }, [id, cachedProduct]);
 
   useEffect(() => {
     if (!product) return;
@@ -112,7 +121,7 @@ export default function ProductDetailsPage() {
   const handleAddToCart = () => {
     if (!product) return;
     if (!selectedSize) {
-      showToast("Please select a size", "error");
+      showToast('Please select a size', 'error');
       return;
     }
 
@@ -124,36 +133,48 @@ export default function ProductDetailsPage() {
       color: selectedColor,
       quantity,
       gender: selectedGender,
-      image: product.colors?.find(c => c.name === selectedColor)?.image || product.images[0]
+      image: product.colors?.find((c) => c.name === selectedColor)?.image || product.images[0],
     });
-    
+
     showToast(`Added ${product.name} to dispatch`);
   };
 
-  if (loading) return (
-    <div className="h-screen bg-black flex items-center justify-center font-mono text-[10px] uppercase tracking-widest text-neutral-500">
-      Revealing details...
-    </div>
-  );
+  if (loading && !product)
+    return (
+      <div className="h-screen bg-black flex items-center justify-center font-mono text-[10px] uppercase tracking-widest text-neutral-500 animate-pulse">
+        Revealing details...
+      </div>
+    );
 
-  if (!product) return (
-    <div className="h-screen bg-black flex flex-col items-center justify-center gap-6 px-6 text-center">
-      <p className="font-mono text-xs uppercase tracking-widest text-neutral-400">
-        Product not found or no longer available
-      </p>
-      <button
-        onClick={() => navigate('/shop')}
-        className="px-8 py-3 bg-white text-black font-mono text-[10px] font-bold uppercase tracking-widest hover:bg-neutral-200 transition-colors"
-      >
-        Back to Collection
-      </button>
-    </div>
-  );
+  if (!product)
+    return (
+      <div className="h-screen bg-black flex flex-col items-center justify-center gap-6 px-6 text-center">
+        <p className="font-mono text-xs uppercase tracking-widest text-neutral-400">
+          Product not found or no longer available
+        </p>
+        <button
+          onClick={() => navigate('/shop')}
+          className="px-8 py-3 bg-white text-black font-mono text-[10px] font-bold uppercase tracking-widest hover:bg-neutral-200 transition-colors"
+        >
+          Back to Collection
+        </button>
+      </div>
+    );
+
+  const selectedColorImage = selectedColor
+    ? product.colors?.find((c) => c.name === selectedColor)?.image
+    : undefined;
+  const galleryImages =
+    product.images.length > 0
+      ? product.images.map((img, idx) => (idx === 0 && selectedColorImage ? selectedColorImage : img))
+      : selectedColorImage
+        ? [selectedColorImage]
+        : [];
 
   return (
     <div className="min-h-screen bg-black text-white selection:bg-white selection:text-black">
-      <nav className="p-4 md:p-6 flex justify-between items-center border-b border-white/5 sticky top-0 bg-black/80 backdrop-blur-md z-40">
-        <button 
+      <nav className="p-4 md:p-6 flex justify-between items-center border-b border-white/5 sticky top-0 bg-black/85 backdrop-blur-md z-40">
+        <button
           onClick={() => navigate('/shop')}
           className="flex items-center gap-2 text-[10px] md:text-xs font-mono uppercase tracking-widest text-neutral-500 hover:text-white transition-colors"
         >
@@ -166,7 +187,7 @@ export default function ProductDetailsPage() {
             <div className="text-xl md:text-2xl font-display tracking-tighter uppercase">AURORA</div>
           )}
         </div>
-        <button 
+        <button
           onClick={() => setIsCartOpen(true)}
           className="relative p-2 text-neutral-400 hover:text-white transition-colors"
           aria-label="Open bag"
@@ -183,54 +204,44 @@ export default function ProductDetailsPage() {
       <main className="max-w-7xl mx-auto px-4 md:px-6 py-8 md:py-24">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 md:gap-16 items-start">
           {/* Gallery */}
-          {(() => {
-            const selectedColorImage = selectedColor
-              ? product.colors?.find((c) => c.name === selectedColor)?.image
-              : undefined;
-            const galleryImages =
-              product.images.length > 0
-                ? product.images.map((img, idx) =>
-                    idx === 0 && selectedColorImage ? selectedColorImage : img
-                  )
-                : selectedColorImage
-                  ? [selectedColorImage]
-                  : [];
+          <div className="space-y-4">
+            <SwipeableGallery
+              images={galleryImages}
+              activeIndex={activeImageIndex}
+              onChangeIndex={setActiveImageIndex}
+              alt={product.name}
+              onImageClick={() => setIsZoomOpen(true)}
+              className="aspect-[3/4] bg-neutral-900 border border-white/5"
+            />
 
-            return (
-              <div className="space-y-4">
-                <SwipeableGallery
-                  images={galleryImages}
-                  activeIndex={activeImageIndex}
-                  onChangeIndex={setActiveImageIndex}
-                  alt={product.name}
-                  onImageClick={() => setIsZoomOpen(true)}
-                  className="aspect-[3/4] bg-neutral-900 border border-white/5"
-                />
+            {galleryImages.length > 1 && (
+              <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-none">
+                {galleryImages.map((img, i) => (
+                  <button
+                    key={`${img}-${i}`}
+                    onClick={() => setActiveImageIndex(i)}
+                    className={cn(
+                      'flex-shrink-0 w-20 aspect-[3/4] bg-neutral-900 border overflow-hidden transition-all duration-200',
+                      activeImageIndex === i
+                        ? 'border-white'
+                        : 'border-white/5 opacity-40 hover:opacity-100'
+                    )}
+                  >
+                    <img
+                      src={optimizeImageUrl(img)}
+                      alt={`${product.name} thumbnail ${i + 1}`}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full h-full object-cover"
+                      referrerPolicy="no-referrer"
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
 
-                {galleryImages.length > 1 && (
-                  <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-none">
-                    {galleryImages.map((img, i) => (
-                      <button
-                        key={`${img}-${i}`}
-                        onClick={() => setActiveImageIndex(i)}
-                        className={cn(
-                          'flex-shrink-0 w-20 aspect-[3/4] bg-neutral-900 border overflow-hidden transition-all duration-300',
-                          activeImageIndex === i
-                            ? 'border-white'
-                            : 'border-white/5 opacity-40 hover:opacity-100'
-                        )}
-                      >
-                        <img
-                          src={img}
-                          alt={`${product.name} thumbnail ${i + 1}`}
-                          className="w-full h-full object-cover"
-                          referrerPolicy="no-referrer"
-                        />
-                      </button>
-                    ))}
-                  </div>
-                )}
-
+            {isZoomOpen && (
+              <Suspense fallback={null}>
                 <ImageZoomModal
                   images={galleryImages}
                   initialIndex={activeImageIndex}
@@ -238,47 +249,31 @@ export default function ProductDetailsPage() {
                   onClose={() => setIsZoomOpen(false)}
                   alt={product.name}
                 />
-              </div>
-            );
-          })()}
+              </Suspense>
+            )}
+          </div>
 
           {/* Details */}
-          <motion.div 
-            initial="hidden"
-            animate="show"
-            variants={{
-              hidden: { opacity: 0 },
-              show: {
-                opacity: 1,
-                transition: {
-                  staggerChildren: 0.1,
-                  delayChildren: 0.2
-                }
-              }
-            }}
-            className="lg:sticky lg:top-32 space-y-8 md:space-y-12"
-          >
-            <motion.header 
-              variants={{
-                hidden: { opacity: 0, x: 20 },
-                show: { opacity: 1, x: 0 }
-              }}
-              className="space-y-3 md:space-y-4"
-            >
+          <div className="lg:sticky lg:top-32 space-y-8 md:space-y-12">
+            <header className="space-y-3 md:space-y-4">
               <div className="flex justify-between items-start">
                 <p className="text-[10px] font-mono text-neutral-500 uppercase tracking-[0.3em]">{product.category}</p>
                 {product.status && product.status !== 'none' && (
-                  <span className={`px-3 py-1.5 text-[8px] font-mono uppercase tracking-[0.2em] backdrop-blur-md border ${
-                    product.status === 'sold' ? 'bg-red-500/10 border-red-500/40 text-red-500' : 
-                    product.status === 'sale' ? 'bg-amber-400/10 border-amber-400/40 text-amber-400' : 
-                    'bg-white/10 border-white/20 text-white'
-                  }`}>
+                  <span
+                    className={`px-3 py-1.5 text-[8px] font-mono uppercase tracking-[0.2em] border ${
+                      product.status === 'sold'
+                        ? 'bg-red-500/10 border-red-500/40 text-red-500'
+                        : product.status === 'sale'
+                          ? 'bg-amber-400/10 border-amber-400/40 text-amber-400'
+                          : 'bg-white/10 border-white/20 text-white'
+                    }`}
+                  >
                     {product.status === 'sold' ? 'Sold Out' : product.status === 'sale' ? 'Sale' : 'New Entry'}
                   </span>
                 )}
               </div>
               <h1 className="text-3xl md:text-6xl font-display tracking-tighter leading-tight uppercase">{product.name}</h1>
-              <div className="flex items-center gap-6">
+              <div className="flex items-center gap-6 tabular-nums">
                 {product.originalPrice && product.originalPrice > product.price && (
                   <div className="relative group">
                     <span className="text-xl md:text-3xl font-mono text-neutral-600 px-2 leading-none block">
@@ -289,15 +284,9 @@ export default function ProductDetailsPage() {
                 )}
                 <p className="text-2xl md:text-4xl font-mono text-white leading-none">{formatPrice(product.price)}</p>
               </div>
-            </motion.header>
+            </header>
 
-            <motion.div 
-              variants={{
-                hidden: { opacity: 0, y: 10 },
-                show: { opacity: 1, y: 0 }
-              }}
-              className="space-y-6 md:space-y-8"
-            >
+            <div className="space-y-6 md:space-y-8">
               <div className="space-y-3 md:space-y-4">
                 <label className="text-[10px] font-mono uppercase tracking-widest text-neutral-500">Select Gender</label>
                 <div className="flex gap-2 md:gap-4">
@@ -307,9 +296,9 @@ export default function ProductDetailsPage() {
                       onClick={() => setSelectedGender(g as Gender)}
                       disabled={product.gender !== 'unisex' && product.gender !== g}
                       className={cn(
-                        "flex-1 py-3 border text-[10px] font-mono uppercase tracking-widest transition-all",
-                        selectedGender === g ? "bg-white text-black border-white" : "border-white/10 text-neutral-500 hover:border-white/40",
-                        product.gender !== 'unisex' && product.gender !== g && "opacity-20 cursor-not-allowed"
+                        'flex-1 py-3 border text-[10px] font-mono uppercase tracking-widest transition-colors',
+                        selectedGender === g ? 'bg-white text-black border-white' : 'border-white/10 text-neutral-500 hover:border-white/40',
+                        product.gender !== 'unisex' && product.gender !== g && 'opacity-20 cursor-not-allowed'
                       )}
                     >
                       {g}
@@ -326,8 +315,8 @@ export default function ProductDetailsPage() {
                       key={size}
                       onClick={() => setSelectedSize(size)}
                       className={cn(
-                        "py-3 border text-[10px] font-mono uppercase tracking-widest transition-all",
-                        selectedSize === size ? "bg-white text-black border-white" : "border-white/10 text-neutral-500 hover:border-white/40"
+                        'py-3 border text-[10px] font-mono uppercase tracking-widest transition-colors',
+                        selectedSize === size ? 'bg-white text-black border-white' : 'border-white/10 text-neutral-500 hover:border-white/40'
                       )}
                     >
                       {size}
@@ -345,26 +334,28 @@ export default function ProductDetailsPage() {
                         key={color.name}
                         onClick={() => {
                           setSelectedColor(color.name);
-                          setActiveImageIndex(0); // Show color image (handled in gallery logic)
+                          setActiveImageIndex(0);
                         }}
                         className="group flex flex-col items-center gap-2"
                         title={color.name}
                       >
-                        <div 
+                        <div
                           className={cn(
-                            "w-10 h-10 rounded-full border-2 transition-all p-0.5",
-                            selectedColor === color.name ? "border-white scale-110" : "border-white/10 hover:border-white/40"
+                            'w-10 h-10 rounded-full border-2 transition-transform p-0.5',
+                            selectedColor === color.name ? 'border-white scale-110' : 'border-white/10 hover:border-white/40'
                           )}
                         >
-                          <div 
-                            className="w-full h-full rounded-full" 
+                          <div
+                            className="w-full h-full rounded-full"
                             style={{ backgroundColor: color.hex }}
                           />
                         </div>
-                        <span className={cn(
-                          "text-[8px] font-mono uppercase tracking-widest transition-colors",
-                          selectedColor === color.name ? "text-white" : "text-neutral-500"
-                        )}>
+                        <span
+                          className={cn(
+                            'text-[8px] font-mono uppercase tracking-widest transition-colors',
+                            selectedColor === color.name ? 'text-white' : 'text-neutral-500'
+                          )}
+                        >
                           {color.name}
                         </span>
                       </button>
@@ -379,83 +370,77 @@ export default function ProductDetailsPage() {
                   <button onClick={() => setQuantity(Math.max(1, quantity - 1))} className="hover:text-neutral-400">
                     <Minus className="w-4 h-4" />
                   </button>
-                  <span className="font-mono text-sm w-8 text-center">{quantity}</span>
+                  <span className="font-mono text-sm w-8 text-center tabular-nums">{quantity}</span>
                   <button onClick={() => setQuantity(quantity + 1)} className="hover:text-neutral-400">
                     <Plus className="w-4 h-4" />
                   </button>
                 </div>
               </div>
-            </motion.div>
+            </div>
 
-            <motion.div 
-              variants={{
-                hidden: { opacity: 0, y: 10 },
-                show: { opacity: 1, y: 0 }
-              }}
-              className="flex gap-4"
-            >
+            <div className="flex gap-4">
               {product.status === 'sold' ? (
                 <div className="flex-1 py-5 bg-neutral-900 border border-white/10 text-neutral-500 font-mono font-bold uppercase tracking-[0.3em] text-[10px] md:text-sm text-center">
                   Coming Soon
                 </div>
               ) : (
-                <button 
+                <button
                   onClick={handleAddToCart}
-                  className="flex-1 py-5 bg-white text-black font-mono font-bold uppercase tracking-[0.3em] hover:bg-neutral-200 transition-colors text-[10px] md:text-sm"
+                  className="flex-1 py-5 bg-white text-black font-mono font-bold uppercase tracking-[0.3em] hover:bg-neutral-200 transition-colors text-[10px] md:text-sm active:scale-[0.99]"
                 >
                   Secure Choice
                 </button>
               )}
-              <button 
-                onClick={() => user ? toggleWishlist(product.id) : navigate('/auth')}
+              <button
+                onClick={() => (user ? toggleWishlist(product.id) : navigate('/auth'))}
                 className={cn(
-                  "px-6 border transition-all duration-500",
-                  wishlist.includes(product.id) 
-                    ? "bg-white text-black border-white" 
-                    : "border-white/10 text-white hover:border-white/30"
+                  'px-6 border transition-colors duration-200',
+                  wishlist.includes(product.id)
+                    ? 'bg-white text-black border-white'
+                    : 'border-white/10 text-white hover:border-white/30'
                 )}
               >
-                <Heart className={cn("w-4 h-4", wishlist.includes(product.id) && "fill-current")} />
+                <Heart className={cn('w-4 h-4', wishlist.includes(product.id) && 'fill-current')} />
               </button>
-            </motion.div>
+            </div>
 
-            <motion.div 
-              variants={{
-                hidden: { opacity: 0, y: 10 },
-                show: { opacity: 1, y: 0 }
-              }}
-              className="pt-8 md:pt-12 space-y-4 md:space-y-8 border-t border-white/5"
-            >
+            <div className="pt-8 md:pt-12 space-y-4 md:space-y-8 border-t border-white/5">
               <div className="flex items-start gap-4">
                 <Info className="w-5 h-5 text-neutral-500 mt-1" />
                 <div className="space-y-3">
-                   <h4 className="text-[10px] font-mono uppercase tracking-widest text-neutral-300">Description</h4>
-                   <p className="text-xs md:text-sm text-neutral-400 leading-relaxed font-light">
-                     {product.description || "A masterfully crafted piece reflecting the Aurora aesthetic. Designed for durability and comfort with high-quality materials."}
-                   </p>
+                  <h4 className="text-[10px] font-mono uppercase tracking-widest text-neutral-300">Description</h4>
+                  <p className="text-xs md:text-sm text-neutral-400 leading-relaxed font-light">
+                    {product.description ||
+                      'A masterfully crafted piece reflecting the Aurora aesthetic. Designed for durability and comfort with high-quality materials.'}
+                  </p>
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-4 text-[8px] font-mono uppercase tracking-widest text-neutral-600">
-                  <div className="p-4 border border-white/5">Ethically Sourced</div>
-                  <div className="p-4 border border-white/5">Lifetime Assembly</div>
-                  <div className="p-4 border border-white/5">Sync with Essentials</div>
-                  <div className="p-4 border border-white/5">Limited Edition</div>
+                <div className="p-4 border border-white/5">Ethically Sourced</div>
+                <div className="p-4 border border-white/5">Lifetime Assembly</div>
+                <div className="p-4 border border-white/5">Sync with Essentials</div>
+                <div className="p-4 border border-white/5">Limited Edition</div>
               </div>
-            </motion.div>
-          </motion.div>
+            </div>
+          </div>
         </div>
 
-        {/* Reviews Section */}
-        {product && <ProductReviews productId={product.id} />}
+        {/* Reviews Section (lazy-loaded) */}
+        {product && (
+          <Suspense fallback={null}>
+            <ProductReviews productId={product.id} />
+          </Suspense>
+        )}
       </main>
 
       {/* Toast Notification */}
       <AnimatePresence>
         {toast && (
           <motion.div
-            initial={{ opacity: 0, y: 50, scale: 0.95 }}
+            initial={{ opacity: 0, y: 20, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 20, scale: 0.95 }}
+            exit={{ opacity: 0, y: 12, scale: 0.96 }}
+            transition={{ duration: 0.18 }}
             className="fixed bottom-6 right-6 z-[999] max-w-sm w-full bg-neutral-900 border border-white/10 px-6 py-4 flex items-center justify-between gap-4 shadow-2xl rounded-xl backdrop-blur-xl"
           >
             <div className="flex items-center gap-3">
@@ -466,7 +451,7 @@ export default function ProductDetailsPage() {
               )}
               <p className="text-[10px] font-mono uppercase tracking-widest text-neutral-200">{toast.message}</p>
             </div>
-            <button 
+            <button
               onClick={() => setToast(null)}
               className="text-neutral-500 hover:text-white text-xs font-mono"
             >
