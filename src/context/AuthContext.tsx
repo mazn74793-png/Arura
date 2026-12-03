@@ -90,6 +90,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             };
             await setDoc(userRef, { ...newProfile, createdAt: serverTimestamp() });
             setProfile(newProfile);
+
+            if (email && email.length >= 5 && email.length <= 160 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+              const safeSubId = email.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+              setDoc(doc(db, 'subscribers', safeSubId), {
+                email,
+                createdAt: serverTimestamp(),
+              }).catch(() => {});
+              void import('../lib/email')
+                .then(({ sendBulletinWelcomeEmail }) => sendBulletinWelcomeEmail(email))
+                .catch(() => {});
+            }
           } else if (userSnap) {
             const currentProfile = userSnap.data() as UserProfile;
             if (needsAdminRole && currentProfile.role !== 'admin') {

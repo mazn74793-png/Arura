@@ -14,6 +14,7 @@ import {
   Settings as SettingsIcon,
   ArrowLeft,
   Store,
+  Megaphone,
 } from 'lucide-react';
 import { auth, db } from '../../lib/firebase';
 import { signOut } from 'firebase/auth';
@@ -21,6 +22,7 @@ import { cn } from '../../lib/utils';
 
 const ProductManagement = lazy(() => import('./ProductManagement'));
 const OrderManagement = lazy(() => import('./OrderManagement'));
+const BulletinManagement = lazy(() => import('./BulletinManagement'));
 const AdminManagement = lazy(() => import('./AdminManagement'));
 const SettingsManagement = lazy(() => import('./SettingsManagement'));
 
@@ -65,6 +67,7 @@ export default function AdminDashboard() {
   const navItems = [
     { label: 'Products', icon: Package, path: '/admin/products' },
     { label: 'Orders', icon: ShoppingBag, path: '/admin/orders', badge: pendingOrdersCount },
+    { label: 'Bulletin', icon: Megaphone, path: '/admin/bulletin' },
     { label: 'Manage Admins', icon: Users, path: '/admin/staff' },
     { label: 'Settings', icon: SettingsIcon, path: '/admin/settings' },
   ];
@@ -240,6 +243,7 @@ export default function AdminDashboard() {
               <Route path="/" element={<Navigate to="/admin/products" replace />} />
               <Route path="/products" element={<ProductManagement />} />
               <Route path="/orders" element={<OrderManagement />} />
+              <Route path="/bulletin" element={<BulletinManagement />} />
               <Route path="/staff" element={<AdminManagement />} />
               <Route path="/settings" element={<SettingsManagement />} />
             </Routes>

@@ -64,11 +64,29 @@ export interface TestEmailPayload {
   type: 'test';
 }
 
+export interface BulletinSubscribePayload {
+  type: 'bulletin_subscribe';
+  email: string;
+}
+
+export interface BulletinBroadcastPayload {
+  type: 'bulletin_broadcast';
+  audience?: 'subscribers' | 'all';
+  subject: string;
+  headline: string;
+  message: string;
+  image?: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+}
+
 export type EmailRequestPayload =
   | OrderEmailPayload
   | OrderStatusPayload
   | NewDropPayload
-  | TestEmailPayload;
+  | TestEmailPayload
+  | BulletinSubscribePayload
+  | BulletinBroadcastPayload;
 
 export interface ServiceResponse {
   status: number;
@@ -89,6 +107,8 @@ interface VercelIncomingMessage extends IncomingMessage {
 
 let cachedFirebaseIds: FirebaseIds | null = null;
 let cachedCerts: { keys: Record<string, string>; expiresAt: number } | null = null;
+const recentWelcomeEmails = new Map<string, number>();
+const WELCOME_COOLDOWN_MS = 10 * 60 * 1000;
 
 function getFirebaseIds(): FirebaseIds {
   if (cachedFirebaseIds) return cachedFirebaseIds;
@@ -917,6 +937,189 @@ function buildTestEmail(
   };
 }
 
+function resolveStoreActionUrl(rawUrl: unknown, storeUrl: string): string {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+    return `${storeUrl}/shop`;
+  }
+  const trimmed = rawUrl.trim();
+  if (trimmed.startsWith('/')) {
+    return safeHttpUrl(`${storeUrl}${trimmed}`, `${storeUrl}/shop`);
+  }
+  return safeHttpUrl(trimmed, `${storeUrl}/shop`);
+}
+
+function buildBulletinWelcomeEmail(
+  subscriberEmail: string,
+  settings: GlobalSettings,
+  storeUrl: string,
+  assetBaseUrl: string,
+  replyEmail: string
+): { subject: string; html: string; text: string } {
+  const logoUrl = resolveEmailImageUrl(settings.logoUrl, assetBaseUrl, `${assetBaseUrl}/favicon-round.png`);
+  const safeShopUrl = escapeHtml(`${storeUrl}/shop`);
+
+  const bodyHtml = `
+    <p style="margin:0 0 8px 0;font-size:12px;font-family:monospace;text-transform:uppercase;letter-spacing:0.14em;color:#71717a;">Priority Access Confirmed</p>
+    <h1 style="margin:0 0 12px 0;font-size:24px;font-weight:700;color:#18181b;">Welcome to The Aurora Bulletin</h1>
+    <p style="margin:0 0 10px 0;font-size:14px;color:#3f3f46;line-height:1.65;">
+      You are officially on the Aurora Brand priority list (<strong>${escapeHtml(subscriberEmail)}</strong>). You will be among the first to know before upcoming drops, restocks, and limited architectural releases go live.
+    </p>
+    <p style="margin:0 0 22px 0;font-size:14px;color:#52525b;direction:rtl;text-align:right;line-height:1.7;">
+      تم تسجيلك بنجاح في نشرة أورورا — سيصلك إشعار مبكر عند نزول أي كولكشن جديد أو إصدارات محدودة قبل الجميع.
+    </p>
+
+    <div style="background-color:#f4f4f5;border:1px solid #e4e4e7;border-radius:10px;padding:16px 18px;margin-bottom:22px;">
+      <div style="font-size:11px;font-family:monospace;text-transform:uppercase;letter-spacing:0.12em;color:#71717a;margin-bottom:6px;">Member Benefits</div>
+      <div style="font-size:13px;color:#27272a;line-height:1.7;">
+        • Early notice on limited drops &amp; restocks<br />
+        • Direct release links sent straight to your inbox<br />
+        • Seasonal archive &amp; private collection previews
+      </div>
+    </div>
+
+    <a href="${safeShopUrl}" style="display:inline-block;padding:12px 24px;background-color:#0a0a0a;color:#ffffff;font-size:13px;font-weight:600;text-decoration:none;border-radius:8px;">Explore Collection</a>
+  `;
+
+  const text = [
+    'Aurora Brand - Welcome to The Aurora Bulletin',
+    '',
+    `Your email (${subscriberEmail}) is now confirmed for priority access to upcoming drops and limited releases.`,
+    'تم تسجيلك بنجاح في نشرة أورورا — سيصلك إشعار مبكر عند نزول أي كولكشن جديد أو إصدارات محدودة.',
+    '',
+    `Explore Collection: ${storeUrl}/shop`,
+    `To unsubscribe, reply to ${replyEmail} with subject "Unsubscribe".`,
+  ].join('\n');
+
+  return {
+    subject: sanitizeHeaderValue('Welcome to The Aurora Bulletin — Aurora Brand'),
+    html: wrapEmailLayout(
+      'Welcome to The Aurora Bulletin',
+      'Bulletin',
+      'Priority access to upcoming Aurora Brand drops and limited releases is now active.',
+      bodyHtml,
+      storeUrl,
+      replyEmail,
+      logoUrl,
+      `You received this confirmation because you joined The Aurora Bulletin on Aurora Brand. Reply to ${replyEmail} with "Unsubscribe" anytime.`
+    ),
+    text,
+  };
+}
+
+function buildAdminBulletinAlertEmail(
+  subscriberEmail: string,
+  settings: GlobalSettings,
+  storeUrl: string,
+  assetBaseUrl: string,
+  replyEmail: string
+): { subject: string; html: string; text: string } {
+  const logoUrl = resolveEmailImageUrl(settings.logoUrl, assetBaseUrl, `${assetBaseUrl}/favicon-round.png`);
+  const safeEmail = escapeHtml(subscriberEmail);
+  const safeAdminUrl = escapeHtml(`${storeUrl}/admin/bulletin`);
+
+  const bodyHtml = `
+    <p style="margin:0 0 8px 0;font-size:12px;font-family:monospace;text-transform:uppercase;letter-spacing:0.12em;color:#71717a;">The Aurora Bulletin</p>
+    <h1 style="margin:0 0 10px 0;font-size:22px;font-weight:700;color:#18181b;">New Bulletin Subscriber</h1>
+    <p style="margin:0 0 18px 0;font-size:14px;color:#3f3f46;line-height:1.6;">
+      A visitor just joined <strong>The Aurora Bulletin</strong> list for upcoming drop notifications.
+    </p>
+    <div style="background-color:#f4f4f5;border:1px solid #e4e4e7;border-radius:10px;padding:14px 16px;margin-bottom:22px;font-family:monospace;font-size:13px;color:#18181b;">
+      ${safeEmail}
+    </div>
+    <a href="${safeAdminUrl}" style="display:inline-block;padding:12px 22px;background-color:#0a0a0a;color:#ffffff;font-size:13px;font-weight:600;text-decoration:none;border-radius:8px;">Open Admin Bulletin</a>
+  `;
+
+  const text = [
+    'Aurora Brand - New Bulletin Subscriber',
+    '',
+    `Email: ${subscriberEmail}`,
+    `Manage Subscribers & Broadcasts: ${storeUrl}/admin/bulletin`,
+  ].join('\n');
+
+  return {
+    subject: sanitizeHeaderValue(`New Bulletin Subscriber: ${subscriberEmail} — Aurora Brand`),
+    html: wrapEmailLayout(
+      'New Bulletin Subscriber',
+      'Subscriber',
+      `${subscriberEmail} subscribed to The Aurora Bulletin.`,
+      bodyHtml,
+      storeUrl,
+      replyEmail,
+      logoUrl
+    ),
+    text,
+  };
+}
+
+function buildBulletinBroadcastEmail(
+  payload: BulletinBroadcastPayload,
+  settings: GlobalSettings,
+  storeUrl: string,
+  assetBaseUrl: string,
+  replyEmail: string
+): { subject: string; html: string; text: string } {
+  const logoUrl = resolveEmailImageUrl(settings.logoUrl, assetBaseUrl, `${assetBaseUrl}/favicon-round.png`);
+  const safeHeadline = escapeHtml(payload.headline.trim());
+  const ctaLabel = escapeHtml((payload.ctaLabel || 'Explore Collection').trim());
+  const ctaUrl = resolveStoreActionUrl(payload.ctaUrl, storeUrl);
+  const safeCtaUrl = escapeHtml(ctaUrl);
+  const imgUrl = resolveEmailImageUrl(payload.image, assetBaseUrl);
+
+  const paragraphs = payload.message
+    .trim()
+    .split(/\n{2,}/)
+    .map((block) => block.trim())
+    .filter(Boolean)
+    .map((block) => {
+      const hasArabic = /[\u0600-\u06FF]/.test(block);
+      const dirAttr = hasArabic ? 'direction:rtl;text-align:right;' : '';
+      const formatted = escapeHtml(block).replace(/\n/g, '<br />');
+      return `<p style="margin:0 0 14px 0;font-size:14px;color:#3f3f46;line-height:1.7;${dirAttr}">${formatted}</p>`;
+    })
+    .join('');
+
+  const imageBlock = imgUrl
+    ? `<a href="${safeCtaUrl}" style="display:block;margin-bottom:20px;border-radius:10px;overflow:hidden;border:1px solid #e4e4e7;">
+        <img src="${escapeHtml(imgUrl)}" alt="${safeHeadline}" style="display:block;width:100%;max-height:420px;object-fit:cover;" />
+      </a>`
+    : '';
+
+  const headlineHasArabic = /[\u0600-\u06FF]/.test(payload.headline);
+  const bodyHtml = `
+    <p style="margin:0 0 8px 0;font-size:12px;font-family:monospace;text-transform:uppercase;letter-spacing:0.12em;color:#71717a;">The Aurora Bulletin</p>
+    <h1 style="margin:0 0 16px 0;font-size:24px;font-weight:700;color:#18181b;${headlineHasArabic ? 'direction:rtl;text-align:right;' : ''}">${safeHeadline}</h1>
+    ${imageBlock}
+    ${paragraphs}
+    <div style="margin-top:22px;">
+      <a href="${safeCtaUrl}" style="display:inline-block;padding:12px 24px;background-color:#0a0a0a;color:#ffffff;font-size:13px;font-weight:600;text-decoration:none;border-radius:8px;">${ctaLabel}</a>
+    </div>
+  `;
+
+  const text = [
+    `Aurora Brand - ${payload.headline.trim()}`,
+    '',
+    payload.message.trim(),
+    '',
+    `${(payload.ctaLabel || 'Explore Collection').trim()}: ${ctaUrl}`,
+    `To unsubscribe, reply to ${replyEmail} with subject "Unsubscribe".`,
+  ].join('\n');
+
+  return {
+    subject: sanitizeHeaderValue(payload.subject.trim()),
+    html: wrapEmailLayout(
+      payload.headline.trim(),
+      'Bulletin',
+      payload.message.trim().slice(0, 140),
+      bodyHtml,
+      storeUrl,
+      replyEmail,
+      logoUrl,
+      `You received this email because you subscribed to The Aurora Bulletin or ordered from Aurora Brand. Reply to ${replyEmail} with "Unsubscribe" to opt out.`
+    ),
+    text,
+  };
+}
+
 export async function handleSendEmailRequest(
   rawBody: unknown,
   authHeader: string | undefined,
@@ -1018,6 +1221,91 @@ export async function handleSendEmailRequest(
         customerSent,
         adminsSent,
         adminCount: allAdminRecipients.length,
+      },
+    };
+  }
+
+  if (body.type === 'bulletin_subscribe') {
+    if (!isValidEmail(body.email)) {
+      return { status: 400, body: { ok: false, error: 'Please enter a valid email address.' } };
+    }
+
+    const subscriberEmail = body.email.trim().toLowerCase();
+    if (!transporter) {
+      return {
+        status: 200,
+        body: {
+          ok: false,
+          configured: false,
+          error: 'SMTP credentials (SMTP_USER / SMTP_PASS) are not configured on the server.',
+        },
+      };
+    }
+
+    const now = Date.now();
+    const lastSentAt = recentWelcomeEmails.get(subscriberEmail);
+    if (lastSentAt && now - lastSentAt < WELCOME_COOLDOWN_MS) {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          configured: true,
+          subscriberSent: false,
+          adminsSent: false,
+          deduped: true,
+        },
+      };
+    }
+    if (recentWelcomeEmails.size > 500) {
+      recentWelcomeEmails.clear();
+    }
+    recentWelcomeEmails.set(subscriberEmail, now);
+
+    const fromHeader = `"${smtp.fromName}" <${smtp.user}>`;
+    const welcomeMail = buildBulletinWelcomeEmail(subscriberEmail, settings, storeUrl, assetBaseUrl, replyEmail);
+    const adminAlertMail = buildAdminBulletinAlertEmail(subscriberEmail, settings, storeUrl, assetBaseUrl, replyEmail);
+
+    const results = await Promise.allSettled([
+      transporter.sendMail({
+        from: fromHeader,
+        to: subscriberEmail,
+        replyTo: replyEmail,
+        subject: welcomeMail.subject,
+        text: welcomeMail.text,
+        html: welcomeMail.html,
+        headers: {
+          'List-Unsubscribe': `<mailto:${replyEmail}?subject=Unsubscribe>`,
+        },
+      }),
+      allAdminRecipients.length > 0
+        ? transporter.sendMail({
+            from: fromHeader,
+            to: allAdminRecipients,
+            replyTo: subscriberEmail,
+            subject: adminAlertMail.subject,
+            text: adminAlertMail.text,
+            html: adminAlertMail.html,
+          })
+        : Promise.resolve(null),
+    ]);
+
+    const subscriberSent = results[0].status === 'fulfilled';
+    const adminsSent = results[1].status === 'fulfilled';
+    if (results[0].status === 'rejected') {
+      recentWelcomeEmails.delete(subscriberEmail);
+      console.error('Bulletin welcome email failed:', results[0].reason);
+    }
+    if (results[1].status === 'rejected') {
+      console.error('Admin bulletin alert failed:', results[1].reason);
+    }
+
+    return {
+      status: 200,
+      body: {
+        ok: subscriberSent || adminsSent,
+        configured: true,
+        subscriberSent,
+        adminsSent,
       },
     };
   }
@@ -1175,6 +1463,93 @@ export async function handleSendEmailRequest(
     } catch (mailError) {
       const msg = mailError instanceof Error ? mailError.message : 'SMTP send failed.';
       console.error('New drop broadcast failed:', mailError);
+      return { status: 502, body: { ok: false, configured: true, sentCount, error: msg } };
+    }
+  }
+
+  if (body.type === 'bulletin_broadcast') {
+    const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
+    const headline = typeof body.headline === 'string' ? body.headline.trim() : '';
+    const message = typeof body.message === 'string' ? body.message.trim() : '';
+    const audienceMode = body.audience === 'subscribers' ? 'subscribers' : 'all';
+
+    if (
+      !subject ||
+      subject.length > 160 ||
+      !headline ||
+      headline.length > 160 ||
+      !message ||
+      message.length > 4000
+    ) {
+      return { status: 400, body: { ok: false, error: 'Please complete subject, headline, and message.' } };
+    }
+
+    const subscriberEmails = await listCollectionEmails('subscribers', authCheck.idToken);
+    const userEmails =
+      audienceMode === 'all' ? await listCollectionEmails('users', authCheck.idToken) : [];
+
+    const recipients = deduplicateEmails([...subscriberEmails, ...userEmails]);
+    if (recipients.length === 0) {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          configured: true,
+          sentCount: 0,
+          message: 'No subscriber emails found yet.',
+        },
+      };
+    }
+
+    const broadcastMail = buildBulletinBroadcastEmail(
+      {
+        type: 'bulletin_broadcast',
+        audience: audienceMode,
+        subject,
+        headline,
+        message,
+        image: typeof body.image === 'string' ? body.image : undefined,
+        ctaLabel: typeof body.ctaLabel === 'string' ? body.ctaLabel : undefined,
+        ctaUrl: typeof body.ctaUrl === 'string' ? body.ctaUrl : undefined,
+      },
+      settings,
+      storeUrl,
+      assetBaseUrl,
+      replyEmail
+    );
+
+    const batchSize = 45;
+    let sentCount = 0;
+
+    try {
+      for (let i = 0; i < recipients.length; i += batchSize) {
+        const batch = recipients.slice(i, i + batchSize);
+        await transporter.sendMail({
+          from: fromHeader,
+          to: smtp.user,
+          bcc: batch,
+          replyTo: replyEmail,
+          subject: broadcastMail.subject,
+          text: broadcastMail.text,
+          html: broadcastMail.html,
+          headers: {
+            'List-Unsubscribe': `<mailto:${replyEmail}?subject=Unsubscribe>`,
+          },
+        });
+        sentCount += batch.length;
+      }
+
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          configured: true,
+          sentCount,
+        },
+      };
+    } catch (mailError) {
+      const msg = mailError instanceof Error ? mailError.message : 'SMTP send failed.';
+      console.error('Bulletin broadcast failed:', mailError);
       return { status: 502, body: { ok: false, configured: true, sentCount, error: msg } };
     }
   }

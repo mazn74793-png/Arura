@@ -66,6 +66,16 @@ service cloud.firestore {
              (data.uid == null || data.uid is string);
     }
 
+    function isValidSubscriber(data) {
+      return data.keys().hasAll(['email', 'createdAt']) &&
+             data.keys().hasOnly(['email', 'createdAt']) &&
+             data.email is string &&
+             data.email.size() >= 5 &&
+             data.email.size() <= 160 &&
+             data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$') &&
+             data.createdAt == request.time;
+    }
+
     // --- Collection Rules ---
 
     match /test/connection {
@@ -131,13 +141,11 @@ service cloud.firestore {
 
     match /subscribers/{subscriberId} {
       allow read: if isAdmin();
-      allow create: if isValidId(subscriberId) &&
-                    incoming().keys().hasAll(['email', 'createdAt']) &&
-                    incoming().keys().hasOnly(['email', 'createdAt']) &&
-                    incoming().email is string &&
-                    incoming().email.size() >= 5 &&
-                    incoming().email.size() <= 160 &&
-                    incoming().createdAt == request.time;
+      allow create: if isValidId(subscriberId) && isValidSubscriber(incoming());
+      allow update: if isValidId(subscriberId) &&
+                    isValidSubscriber(incoming()) &&
+                    (isAdmin() || incoming().email == existing().email) &&
+                    incoming().diff(existing()).affectedKeys().hasOnly(['createdAt']);
       allow delete: if isAdmin();
     }
   }

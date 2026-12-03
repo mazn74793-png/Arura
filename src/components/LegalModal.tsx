@@ -9,27 +9,27 @@ interface LegalModalProps {
   contactEmail?: string;
 }
 
-const CONTENT: Record<Exclude<LegalTopic, null>, { title: string; subtitle: string; sections: { heading: string; body: string }[] }> = {
+export const LEGAL_CONTENT: Record<Exclude<LegalTopic, null>, { title: string; subtitle: string; sections: { heading: string; body: string }[] }> = {
   privacy: {
-    title: 'Privacy Framework',
+    title: 'Privacy Policy',
     subtitle: 'How Aurora Brand handles your information',
     sections: [
       {
         heading: 'Information We Collect',
-        body: 'When you place an order or sign in, we collect only the details needed to fulfill your delivery and maintain your saved pieces: your name, phone number, shipping address, and email.'
+        body: 'When you place an order or sign in with Google, we collect only the details needed to fulfill your delivery and maintain your saved wishlist and order history: your name, email address, phone number, and shipping address.'
       },
       {
-        heading: 'Data Protection',
-        body: 'Your account and order records are encrypted in transit and stored securely. We never sell or share customer phone numbers or addresses with third parties outside our shipping partners.'
+        heading: 'Data Protection & Google Sign-In',
+        body: 'Your account and order records are encrypted in transit and stored securely. Google Sign-In is used solely to authenticate your Aurora Brand account; we never sell, rent, or share customer data with third parties outside our shipping partners.'
       },
       {
         heading: 'Your Controls',
-        body: 'You can view your order history and saved wishlist anytime from your Profile page, or contact our support team to request removal of your records.'
+        body: 'You can view your order history and saved wishlist anytime from your Profile page, or contact our support team to request removal of your account records.'
       }
     ]
   },
   terms: {
-    title: 'Terms of Use',
+    title: 'Terms of Service',
     subtitle: 'Storefront & Order Conditions',
     sections: [
       {
@@ -38,7 +38,7 @@ const CONTENT: Record<Exclude<LegalTopic, null>, { title: string; subtitle: stri
       },
       {
         heading: 'Pricing & Currency',
-        body: 'All prices displayed across Aurora Brand are listed in Egyptian Pounds (EG). Final shipping charges are confirmed based on your delivery governorate.'
+        body: 'All prices displayed across Aurora Brand are listed in Egyptian Pounds (EGP). Final shipping charges are confirmed based on your delivery governorate.'
       },
       {
         heading: 'Intellectual Property',
@@ -67,7 +67,7 @@ const CONTENT: Record<Exclude<LegalTopic, null>, { title: string; subtitle: stri
 };
 
 export default function LegalModal({ topic, onClose, contactEmail }: LegalModalProps) {
-  const data = topic ? CONTENT[topic] : null;
+  const data = topic ? LEGAL_CONTENT[topic] : null;
 
   return (
     <AnimatePresence>

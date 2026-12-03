@@ -6,7 +6,9 @@ export interface EmailDispatchResult {
   ok: boolean;
   configured?: boolean;
   customerSent?: boolean;
+  subscriberSent?: boolean;
   adminsSent?: boolean;
+  deduped?: boolean;
   adminCount?: number;
   sentCount?: number;
   error?: string;
@@ -106,6 +108,22 @@ export async function sendOrderEmails(params: {
   return { ok: false, configured: false };
 }
 
+export async function sendBulletinWelcomeEmail(email: string): Promise<EmailDispatchResult> {
+  try {
+    const res = await fetch('/api/send-email', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'bulletin_subscribe',
+        email,
+      }),
+    });
+    return parseApiResponse(res);
+  } catch {
+    return { ok: false, configured: false };
+  }
+}
+
 async function parseApiResponse(res: Response): Promise<EmailDispatchResult> {
   const rawText = await res.text();
   try {
@@ -160,6 +178,27 @@ export async function sendNewDropEmail(product: {
     body: JSON.stringify({
       type: 'new_drop',
       product,
+    }),
+  });
+  return parseApiResponse(res);
+}
+
+export async function sendBulletinBroadcastEmail(params: {
+  audience: 'subscribers' | 'all';
+  subject: string;
+  headline: string;
+  message: string;
+  image?: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+}): Promise<EmailDispatchResult> {
+  const headers = await getAdminAuthHeaders();
+  const res = await fetch('/api/send-email', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      type: 'bulletin_broadcast',
+      ...params,
     }),
   });
   return parseApiResponse(res);

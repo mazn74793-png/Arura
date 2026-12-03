@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { Category } from '../types';
 import ProductCard from '../components/ProductCard';
 import LegalModal, { LegalTopic } from '../components/LegalModal';
+import AuroraBulletin from '../components/AuroraBulletin';
 import { motion, AnimatePresence } from 'motion/react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ShoppingBag, ChevronLeft, Search, X, User } from 'lucide-react';
@@ -283,6 +284,8 @@ export default function ShopPage() {
           </div>
         )}
       </main>
+
+      <AuroraBulletin compact />
 
       <footer className="py-20 border-t border-white/5 flex flex-col items-center gap-6">
         <div className="flex flex-col items-center gap-2 cursor-pointer" onClick={() => navigate('/')}>

@@ -1,7 +1,11 @@
 {
   "rewrites": [
     {
-      "source": "/((?!api/).*)",
+      "source": "/__/auth/:match*",
+      "destination": "https://gen-lang-client-0718498234.firebaseapp.com/__/auth/:match*"
+    },
+    {
+      "source": "/((?!api/|__/).*)",
       "destination": "/index.html"
     }
   ]

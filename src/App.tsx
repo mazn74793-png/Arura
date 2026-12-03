@@ -13,6 +13,7 @@ const CheckoutPage = lazy(() => import('./pages/CheckoutPage'));
 const AuthPage = lazy(() => import('./pages/AuthPage'));
 const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'));
+const LegalPage = lazy(() => import('./pages/LegalPage'));
 
 function PageFallback() {
   return (
@@ -74,6 +75,9 @@ function AppRoutes() {
             </AdminRoute>
           }
         />
+        <Route path="/privacy" element={<LegalPage topic="privacy" />} />
+        <Route path="/terms" element={<LegalPage topic="terms" />} />
+        <Route path="/shipping" element={<LegalPage topic="shipping" />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Suspense>

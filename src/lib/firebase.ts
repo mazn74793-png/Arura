@@ -13,7 +13,12 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+const customAuthDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim();
+const resolvedFirebaseConfig = customAuthDomain
+  ? { ...firebaseConfig, authDomain: customAuthDomain }
+  : firebaseConfig;
+
+const app = getApps().length > 0 ? getApp() : initializeApp(resolvedFirebaseConfig);
 
 // Silence verbose internal warnings
 setLogLevel('error');

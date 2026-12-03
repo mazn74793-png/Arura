@@ -1,14 +1,13 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useNavigate } from 'react-router-dom';
-import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
-import { db } from '../lib/firebase';
 import { ArrowRight, ShoppingBag, User as UserIcon } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
 import ProductCard from '../components/ProductCard';
 import LegalModal, { LegalTopic } from '../components/LegalModal';
+import AuroraBulletin from '../components/AuroraBulletin';
 import { updatePageSEO } from '../lib/seo';
 import { optimizeImageUrl, optimizeVideoUrl } from '../lib/media';
 
@@ -24,10 +23,6 @@ export default function LandingPage() {
   const [isEntering, setIsEntering] = useState(hasEnteredThisSession);
   const [showContent, setShowContent] = useState(hasEnteredThisSession);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(detectMobilePortrait);
-  const [newsletterEmail, setNewsletterEmail] = useState('');
-  const [subscribing, setSubscribing] = useState(false);
-  const [subscribeError, setSubscribeError] = useState<string | null>(null);
-  const [isSubscribed, setIsSubscribed] = useState(false);
   const [legalTopic, setLegalTopic] = useState<LegalTopic>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -92,29 +87,6 @@ export default function LandingPage() {
   const handleVideoEnd = () => {
     setShowContent(true);
     hasEnteredThisSession = true;
-  };
-
-  const handleSubscribe = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = newsletterEmail.trim().toLowerCase();
-    if (!cleaned || cleaned.length < 5) return;
-
-    setSubscribing(true);
-    setSubscribeError(null);
-    try {
-      const safeId = cleaned.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
-      await setDoc(doc(db, 'subscribers', safeId), {
-        email: cleaned,
-        createdAt: serverTimestamp(),
-      });
-      setIsSubscribed(true);
-      setNewsletterEmail('');
-    } catch (err) {
-      console.error('Newsletter subscription failed:', err);
-      setSubscribeError('Unable to subscribe right now. Please try again.');
-    } finally {
-      setSubscribing(false);
-    }
   };
 
   return (
@@ -307,53 +279,7 @@ export default function LandingPage() {
           </main>
 
           {/* Newsletter Section */}
-          <section className="py-28 px-6 border-y border-white/5 bg-neutral-950/30">
-            <div className="max-w-xl mx-auto text-center space-y-12">
-              <div className="space-y-4">
-                <h3 className="text-3xl font-display uppercase tracking-tight">The Aurora Bulletin</h3>
-                <p className="text-[10px] font-mono text-neutral-500 uppercase tracking-widest leading-relaxed">
-                  Join our list for priority access to upcoming drops and limited releases.
-                </p>
-              </div>
-              {isSubscribed ? (
-                <motion.div
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="p-6 border border-white/10 bg-white/5 backdrop-blur-md rounded-lg space-y-2"
-                >
-                  <p className="text-[10px] font-mono text-white uppercase tracking-[0.2em] font-bold">
-                    SUBSCRIBED TO AURORA BULLETIN
-                  </p>
-                  <p className="text-[9px] font-mono text-neutral-400 uppercase tracking-widest">
-                    You will receive priority updates on upcoming releases.
-                  </p>
-                </motion.div>
-              ) : (
-                <form onSubmit={handleSubscribe} className="space-y-3">
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <input
-                      required
-                      type="email"
-                      value={newsletterEmail}
-                      onChange={(e) => setNewsletterEmail(e.target.value)}
-                      placeholder="YOUR@EMAIL.COM"
-                      className="flex-1 bg-black/50 border border-white/10 p-5 outline-none focus:border-white transition-colors font-mono text-[10px] uppercase tracking-widest"
-                    />
-                    <button
-                      type="submit"
-                      disabled={subscribing}
-                      className="px-10 py-5 bg-white text-black font-mono font-bold text-[10px] uppercase tracking-widest hover:bg-neutral-200 transition-colors disabled:opacity-50"
-                    >
-                      {subscribing ? 'Joining...' : 'Join'}
-                    </button>
-                  </div>
-                  {subscribeError && (
-                    <p className="text-[10px] font-mono text-red-400 uppercase tracking-widest">{subscribeError}</p>
-                  )}
-                </form>
-              )}
-            </div>
-          </section>
+          <AuroraBulletin />
 
           <footer className="py-24 md:py-32 px-6 border-t border-white/5 bg-[#050505]">
             <div className="max-w-7xl mx-auto">

@@ -146,10 +146,15 @@
       "description": "Newsletter subscriber email",
       "type": "object",
       "properties": {
-        "email": { "type": "string" },
+        "email": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 160,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["email"]
+      "required": ["email", "createdAt"]
     }
   },
   "firestore": {
