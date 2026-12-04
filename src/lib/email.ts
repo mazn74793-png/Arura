@@ -1,4 +1,5 @@
-import { auth } from './firebase';
+import { collection, getDocs } from 'firebase/firestore';
+import { auth, db } from './firebase';
 import { formatPrice } from './currency';
 import type { OrderItem, OrderStatus } from '../types';
 
@@ -162,6 +163,35 @@ export async function sendOrderStatusEmail(params: {
   return parseApiResponse(res);
 }
 
+async function collectAdminAudienceEmails(
+  includeAccounts: boolean,
+  includeOrders: boolean
+): Promise<string[]> {
+  const tasks: Array<Promise<import('firebase/firestore').QuerySnapshot>> = [
+    getDocs(collection(db, 'subscribers')),
+  ];
+  if (includeAccounts) tasks.push(getDocs(collection(db, 'users')));
+  if (includeOrders) tasks.push(getDocs(collection(db, 'orders')));
+
+  const results = await Promise.allSettled(tasks);
+  const emails = new Set<string>();
+
+  for (const res of results) {
+    if (res.status !== 'fulfilled') continue;
+    res.value.docs.forEach((docSnap) => {
+      const raw = docSnap.data()?.email;
+      if (typeof raw === 'string') {
+        const cleaned = raw.trim().toLowerCase();
+        if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) {
+          emails.add(cleaned);
+        }
+      }
+    });
+  }
+
+  return Array.from(emails);
+}
+
 export async function sendNewDropEmail(product: {
   id: string;
   name: string;
@@ -171,13 +201,17 @@ export async function sendNewDropEmail(product: {
   description?: string;
   image?: string;
 }): Promise<EmailDispatchResult> {
-  const headers = await getAdminAuthHeaders();
+  const [headers, recipients] = await Promise.all([
+    getAdminAuthHeaders(),
+    collectAdminAudienceEmails(true, true),
+  ]);
   const res = await fetch('/api/send-email', {
     method: 'POST',
     headers,
     body: JSON.stringify({
       type: 'new_drop',
       product,
+      recipients,
     }),
   });
   return parseApiResponse(res);
@@ -192,13 +226,18 @@ export async function sendBulletinBroadcastEmail(params: {
   ctaLabel?: string;
   ctaUrl?: string;
 }): Promise<EmailDispatchResult> {
-  const headers = await getAdminAuthHeaders();
+  const includeAccounts = params.audience === 'all';
+  const [headers, recipients] = await Promise.all([
+    getAdminAuthHeaders(),
+    collectAdminAudienceEmails(includeAccounts, false),
+  ]);
   const res = await fetch('/api/send-email', {
     method: 'POST',
     headers,
     body: JSON.stringify({
       type: 'bulletin_broadcast',
       ...params,
+      recipients,
     }),
   });
   return parseApiResponse(res);

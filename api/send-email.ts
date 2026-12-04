@@ -58,6 +58,7 @@ export interface NewDropPayload {
     description?: string;
     image?: string;
   };
+  recipients?: string[];
 }
 
 export interface TestEmailPayload {
@@ -78,6 +79,7 @@ export interface BulletinBroadcastPayload {
   image?: string;
   ctaLabel?: string;
   ctaUrl?: string;
+  recipients?: string[];
 }
 
 export type EmailRequestPayload =
@@ -437,32 +439,48 @@ async function verifyAdminCaller(
   return { ok: true, email: callerEmail, idToken };
 }
 
-async function listCollectionEmails(collectionName: 'subscribers' | 'users', idToken: string): Promise<string[]> {
+async function listCollectionEmails(
+  collectionName: 'subscribers' | 'users' | 'orders',
+  idToken: string
+): Promise<string[]> {
   const cfg = getFirebaseIds();
-  const emails: string[] = [];
-  let pageToken = '';
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.firestoreDatabaseId)}/documents:runQuery`;
 
-  for (let page = 0; page < 10; page += 1) {
-    const params = new URLSearchParams({ pageSize: '200' });
-    if (pageToken) params.set('pageToken', pageToken);
-    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.firestoreDatabaseId)}/documents/${collectionName}?${params.toString()}`;
+  try {
     const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${idToken}` },
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: collectionName }],
+          select: { fields: [{ fieldPath: 'email' }] },
+          limit: 1000,
+        },
+      }),
     });
-    if (!res.ok) break;
-    const data = (await res.json()) as {
-      documents?: Array<{ fields?: Record<string, Record<string, unknown>> }>;
-      nextPageToken?: string;
-    };
-    for (const doc of data.documents || []) {
-      const email = extractStringField(doc.fields?.email);
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      console.error(`Firestore runQuery failed for ${collectionName} (${res.status}):`, errText.slice(0, 300));
+      return [];
+    }
+
+    const rows = (await res.json()) as Array<{
+      document?: { fields?: Record<string, Record<string, unknown>> };
+    }>;
+    const emails: string[] = [];
+    for (const row of rows) {
+      const email = extractStringField(row.document?.fields?.email);
       if (isValidEmail(email)) emails.push(email);
     }
-    if (!data.nextPageToken) break;
-    pageToken = data.nextPageToken;
+    return emails;
+  } catch (err) {
+    console.error(`Firestore runQuery error for ${collectionName}:`, err);
+    return [];
   }
-
-  return emails;
 }
 
 function wrapEmailLayout(
@@ -1412,12 +1430,19 @@ export async function handleSendEmailRequest(
       return { status: 400, body: { ok: false, error: 'Invalid product payload for drop notification.' } };
     }
 
-    const [subscriberEmails, userEmails] = await Promise.all([
+    const [subscriberEmails, userEmails, orderEmails] = await Promise.all([
       listCollectionEmails('subscribers', authCheck.idToken),
       listCollectionEmails('users', authCheck.idToken),
+      listCollectionEmails('orders', authCheck.idToken),
     ]);
 
-    const audience = deduplicateEmails([...subscriberEmails, ...userEmails]);
+    const extraRecipients = Array.isArray(body.recipients) ? body.recipients.slice(0, 500) : [];
+    const audience = deduplicateEmails([
+      ...subscriberEmails,
+      ...userEmails,
+      ...orderEmails,
+      ...extraRecipients,
+    ]);
     if (audience.length === 0) {
       return {
         status: 200,
@@ -1487,8 +1512,9 @@ export async function handleSendEmailRequest(
     const subscriberEmails = await listCollectionEmails('subscribers', authCheck.idToken);
     const userEmails =
       audienceMode === 'all' ? await listCollectionEmails('users', authCheck.idToken) : [];
+    const extraRecipients = Array.isArray(body.recipients) ? body.recipients.slice(0, 500) : [];
 
-    const recipients = deduplicateEmails([...subscriberEmails, ...userEmails]);
+    const recipients = deduplicateEmails([...subscriberEmails, ...userEmails, ...extraRecipients]);
     if (recipients.length === 0) {
       return {
         status: 200,
