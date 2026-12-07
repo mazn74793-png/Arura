@@ -10,6 +10,7 @@ import { useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
 import { formatPrice } from '../lib/currency';
 import { sendOrderEmails } from '../lib/email';
+import { buildWhatsAppUrl, extractValidWhatsAppContacts, formatWhatsAppDisplay } from '../lib/whatsapp';
 
 export default function CheckoutPage() {
   const navigate = useNavigate();
@@ -105,10 +106,8 @@ export default function CheckoutPage() {
   };
 
   if (isSuccess) {
-    const whatsappNumber = (socialLinks.whatsapp || '201018698000').replace(/[^0-9]/g, '');
-    const whatsappHref = `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(
-      `Hello Aurora Support, I just placed an order (ID: #${orderId?.slice(-6)})`
-    )}`;
+    const whatsappContacts = extractValidWhatsAppContacts(settings.whatsappNumbers, socialLinks.whatsapp);
+    const supportMessage = `Hello Aurora Support, I just placed an order (ID: #${orderId?.slice(-6)})`;
 
     return (
       <div className="min-h-screen bg-black flex flex-col items-center justify-center p-6 text-center">
@@ -154,14 +153,31 @@ export default function CheckoutPage() {
               </p>
             </div>
 
-            <a
-              href={whatsappHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="w-full py-4 bg-[#25D366] text-black font-mono font-bold uppercase tracking-[0.2em] hover:bg-[#1ebe5b] transition-colors text-[10px] flex items-center justify-center gap-3"
-            >
-              Contact via WhatsApp
-            </a>
+            {whatsappContacts.length > 0 ? (
+              <div className="space-y-2.5">
+                {whatsappContacts.map((wa) => (
+                  <a
+                    key={wa.id}
+                    href={buildWhatsAppUrl(wa.number, supportMessage)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full py-3.5 px-4 bg-[#25D366] text-black font-mono font-bold uppercase tracking-[0.15em] hover:bg-[#1ebe5b] transition-colors text-[10px] flex flex-col items-center justify-center gap-0.5"
+                  >
+                    <span>{wa.label ? `WhatsApp · ${wa.label}` : 'Contact via WhatsApp'}</span>
+                    <span className="text-[9px] font-medium opacity-80 tabular-nums" dir="ltr">
+                      {formatWhatsAppDisplay(wa.number)}
+                    </span>
+                  </a>
+                ))}
+              </div>
+            ) : settings.contactEmail ? (
+              <a
+                href={`mailto:${settings.contactEmail}`}
+                className="w-full py-3.5 px-4 border border-white/20 text-white font-mono font-bold uppercase tracking-[0.15em] hover:bg-white hover:text-black transition-colors text-[10px] flex items-center justify-center"
+              >
+                {settings.contactEmail}
+              </a>
+            ) : null}
           </div>
 
           <button

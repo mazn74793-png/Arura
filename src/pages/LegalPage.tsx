@@ -4,6 +4,7 @@ import { ChevronLeft } from 'lucide-react';
 import { LEGAL_CONTENT, LegalTopic } from '../components/LegalModal';
 import { useStore } from '../context/StoreContext';
 import { updatePageSEO } from '../lib/seo';
+import { buildWhatsAppUrl, extractValidWhatsAppContacts, formatWhatsAppDisplay } from '../lib/whatsapp';
 
 interface LegalPageProps {
   topic: Exclude<LegalTopic, null>;
@@ -13,6 +14,7 @@ export default function LegalPage({ topic }: LegalPageProps) {
   const { settings } = useStore();
   const data = LEGAL_CONTENT[topic];
   const contactEmail = settings.contactEmail || 'motaem23y@gmail.com';
+  const whatsappContacts = extractValidWhatsAppContacts(settings.whatsappNumbers, settings.socialLinks?.whatsapp);
 
   useEffect(() => {
     updatePageSEO({
@@ -68,11 +70,25 @@ export default function LegalPage({ topic }: LegalPageProps) {
         </div>
 
         <footer className="pt-8 border-t border-white/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 text-xs font-mono text-neutral-400">
-          <div>
-            Contact:{' '}
-            <a href={`mailto:${contactEmail}`} className="text-white hover:underline">
-              {contactEmail}
-            </a>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div>
+              Contact:{' '}
+              <a href={`mailto:${contactEmail}`} className="text-white hover:underline">
+                {contactEmail}
+              </a>
+            </div>
+            {whatsappContacts.map((wa) => (
+              <a
+                key={wa.id}
+                href={buildWhatsAppUrl(wa.number)}
+                target="_blank"
+                rel="noreferrer"
+                className="text-neutral-300 hover:text-white transition-colors"
+              >
+                {wa.label ? `${wa.label}: ` : 'WhatsApp: '}
+                <span className="tabular-nums" dir="ltr">{formatWhatsAppDisplay(wa.number)}</span>
+              </a>
+            ))}
           </div>
           <div className="flex gap-6 uppercase text-[10px] tracking-widest">
             <Link to="/privacy" className="hover:text-white transition-colors">

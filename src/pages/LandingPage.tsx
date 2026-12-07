@@ -9,6 +9,7 @@ import ProductCard from '../components/ProductCard';
 import AuroraBulletin from '../components/AuroraBulletin';
 import { updatePageSEO } from '../lib/seo';
 import { optimizeImageUrl, optimizeVideoUrl } from '../lib/media';
+import { buildWhatsAppUrl, extractValidWhatsAppContacts, formatWhatsAppDisplay } from '../lib/whatsapp';
 
 // Global variable to track entry within the same JS session (lost on refresh)
 let hasEnteredThisSession = false;
@@ -31,6 +32,7 @@ export default function LandingPage() {
   const logoUrl = settings.logoUrl;
   const optimizedLogoUrl = optimizeImageUrl(logoUrl);
   const socialLinks = settings.socialLinks;
+  const whatsappContacts = extractValidWhatsAppContacts(settings.whatsappNumbers, socialLinks?.whatsapp);
   const contactEmail = settings.contactEmail || 'CONCIERGE@AURORA.STUDIO';
   const featuredProducts = products.slice(0, 4);
 
@@ -341,13 +343,21 @@ export default function LandingPage() {
                         </a>
                       </li>
                     )}
-                    {socialLinks?.whatsapp && (
-                      <li>
-                        <a href={`https://wa.me/${socialLinks.whatsapp}`} target="_blank" rel="noreferrer" className="hover:text-white transition-colors">
-                          WhatsApp Direct
+                    {whatsappContacts.map((wa) => (
+                      <li key={wa.id}>
+                        <a
+                          href={buildWhatsAppUrl(wa.number)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="hover:text-white transition-colors inline-flex flex-wrap items-center gap-2"
+                        >
+                          <span>{wa.label ? `WhatsApp · ${wa.label}` : 'WhatsApp Direct'}</span>
+                          <span className="text-[10px] text-neutral-600 tabular-nums" dir="ltr">
+                            {formatWhatsAppDisplay(wa.number)}
+                          </span>
                         </a>
                       </li>
-                    )}
+                    ))}
                     <li className="pt-2">
                       <a
                         href={`mailto:${contactEmail}`}

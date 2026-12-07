@@ -135,6 +135,17 @@
             "whatsapp": { "type": "string" }
           }
         },
+        "whatsappNumbers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "label": { "type": "string" },
+              "number": { "type": "string" }
+            }
+          }
+        },
         "contactEmail": { "type": "string" },
         "automationEmail": { "type": "string" },
         "adminEmails": { "type": "array", "items": { "type": "string" } },

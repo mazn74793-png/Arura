@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { collection, doc, getDoc, getDocs, orderBy, query } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { Product } from '../types';
+import { extractValidWhatsAppContacts, WhatsAppContact } from '../lib/whatsapp';
 
 export interface GlobalStoreSettings {
   landingVideoUrl: string;
@@ -10,6 +11,7 @@ export interface GlobalStoreSettings {
   contactEmail: string;
   automationEmail: string;
   adminEmails: string[];
+  whatsappNumbers: WhatsAppContact[];
   socialLinks: {
     instagram?: string;
     facebook?: string;
@@ -39,6 +41,7 @@ const DEFAULT_SETTINGS: GlobalStoreSettings = {
   contactEmail: 'CONCIERGE@AURORA.STUDIO',
   automationEmail: '',
   adminEmails: [],
+  whatsappNumbers: [],
   socialLinks: {},
 };
 
@@ -48,6 +51,7 @@ function readCachedSettings(): { settings: GlobalStoreSettings; hasCache: boolea
     const raw = window.localStorage.getItem(SETTINGS_CACHE_KEY);
     if (!raw) return { settings: DEFAULT_SETTINGS, hasCache: false };
     const parsed = JSON.parse(raw) as Partial<GlobalStoreSettings>;
+    const whatsappNumbers = extractValidWhatsAppContacts(parsed.whatsappNumbers, parsed.socialLinks?.whatsapp);
     return {
       hasCache: true,
       settings: {
@@ -57,6 +61,7 @@ function readCachedSettings(): { settings: GlobalStoreSettings; hasCache: boolea
         contactEmail: parsed.contactEmail || DEFAULT_SETTINGS.contactEmail,
         automationEmail: parsed.automationEmail || '',
         adminEmails: Array.isArray(parsed.adminEmails) ? parsed.adminEmails : [],
+        whatsappNumbers,
         socialLinks: parsed.socialLinks || {},
       },
     };
@@ -103,6 +108,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const docSnap = await getDoc(doc(db, 'settings', 'global'));
       if (docSnap.exists()) {
         const data = docSnap.data();
+        const whatsappNumbers = extractValidWhatsAppContacts(data.whatsappNumbers, data.socialLinks?.whatsapp);
         const next: GlobalStoreSettings = {
           landingVideoUrl: data.landingVideoUrl || DEFAULT_VIDEO,
           mobileLandingVideoUrl: data.mobileLandingVideoUrl || '',
@@ -112,6 +118,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           adminEmails: Array.isArray(data.adminEmails)
             ? data.adminEmails.map((e: string) => String(e).trim().toLowerCase()).filter(Boolean)
             : [],
+          whatsappNumbers,
           socialLinks: data.socialLinks || {},
         };
         setSettings(next);

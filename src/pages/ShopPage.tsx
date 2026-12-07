@@ -11,6 +11,7 @@ import { useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
 import { updatePageSEO, resolveAbsoluteUrl } from '../lib/seo';
 import { optimizeImageUrl } from '../lib/media';
+import { buildWhatsAppUrl, extractValidWhatsAppContacts, formatWhatsAppDisplay } from '../lib/whatsapp';
 
 export default function ShopPage() {
   const { settings, products: allProducts, productsLoading: loading } = useStore();
@@ -31,6 +32,7 @@ export default function ShopPage() {
 
   const logoUrl = optimizeImageUrl(settings.logoUrl);
   const socialLinks = settings.socialLinks;
+  const whatsappContacts = extractValidWhatsAppContacts(settings.whatsappNumbers, socialLinks?.whatsapp);
   const contactEmail = settings.contactEmail;
 
   const categories: { id: Category | 'all'; label: string }[] = [
@@ -304,11 +306,20 @@ export default function ShopPage() {
               Instagram
             </a>
           )}
-          {socialLinks?.whatsapp && (
-            <a href={`https://wa.me/${socialLinks.whatsapp}`} target="_blank" rel="noreferrer" className="hover:text-white transition-colors">
-              WhatsApp
+          {whatsappContacts.map((wa) => (
+            <a
+              key={wa.id}
+              href={buildWhatsAppUrl(wa.number)}
+              target="_blank"
+              rel="noreferrer"
+              className="hover:text-white transition-colors inline-flex items-center gap-1.5"
+            >
+              <span>{wa.label ? `WhatsApp (${wa.label})` : 'WhatsApp'}</span>
+              <span className="text-neutral-600 tabular-nums" dir="ltr">
+                {formatWhatsAppDisplay(wa.number)}
+              </span>
             </a>
-          )}
+          ))}
           <button type="button" onClick={() => setLegalTopic('shipping')} className="hover:text-white transition-colors">
             Shipping & Returns
           </button>

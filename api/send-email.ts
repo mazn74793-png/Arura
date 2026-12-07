@@ -303,11 +303,20 @@ async function fetchGlobalSettings(): Promise<GlobalSettings> {
       (fields.socialLinks?.mapValue as { fields?: Record<string, Record<string, unknown>> } | undefined)
         ?.fields || {};
 
+    const whatsappArray = (
+      fields.whatsappNumbers?.arrayValue as {
+        values?: Array<{ mapValue?: { fields?: Record<string, Record<string, unknown>> } }>;
+      } | undefined
+    )?.values;
+    const firstListWhatsapp = whatsappArray?.[0]?.mapValue?.fields
+      ? extractStringField(whatsappArray[0].mapValue.fields.number)
+      : '';
+
     return {
       adminEmails: extractStringArrayField(fields.adminEmails),
       automationEmail: extractStringField(fields.automationEmail),
       contactEmail: extractStringField(fields.contactEmail) || fallback.contactEmail,
-      whatsapp: extractStringField(socialMap.whatsapp),
+      whatsapp: extractStringField(socialMap.whatsapp) || firstListWhatsapp,
       logoUrl: extractStringField(fields.logoUrl),
     };
   } catch (err) {

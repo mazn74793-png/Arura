@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react';
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
-import { Save, Video, Upload, CheckCircle2, AlertCircle, Loader2, Globe, X, Trash2, Monitor, Smartphone, Mail, Send } from 'lucide-react';
+import { Save, Video, Upload, CheckCircle2, AlertCircle, Loader2, Globe, X, Trash2, Monitor, Smartphone, Mail, Send, Plus, MessageCircle, ExternalLink, ArrowUp } from 'lucide-react';
 import { uploadToCloudinary } from '../../lib/cloudinary';
 import { motion, AnimatePresence } from 'motion/react';
 import { fetchEmailServiceStatus, sendTestEmail, type EmailServiceStatus } from '../../lib/email';
 import { useStore } from '../../context/StoreContext';
+import { buildWhatsAppUrl, extractValidWhatsAppContacts, normalizeWhatsAppNumber, WhatsAppContact } from '../../lib/whatsapp';
 
 export default function SettingsManagement() {
   const { refreshSettings } = useStore();
@@ -18,6 +19,7 @@ export default function SettingsManagement() {
     twitter: '',
     whatsapp: ''
   });
+  const [whatsappNumbers, setWhatsappNumbers] = useState<WhatsAppContact[]>([]);
   const [contactEmail, setContactEmail] = useState('');
   const [automationEmail, setAutomationEmail] = useState('');
   const [loading, setLoading] = useState(true);
@@ -45,6 +47,7 @@ export default function SettingsManagement() {
           if (data.socialLinks) {
             setSocialLinks(prev => ({ ...prev, ...data.socialLinks }));
           }
+          setWhatsappNumbers(extractValidWhatsAppContacts(data.whatsappNumbers, data.socialLinks?.whatsapp));
           setContactEmail(data.contactEmail || '');
           setAutomationEmail(data.automationEmail || '');
         }
@@ -96,18 +99,70 @@ export default function SettingsManagement() {
     }
   };
 
+  const addWhatsappRow = () => {
+    if (whatsappNumbers.length >= 10) {
+      showToast('Maximum of 10 WhatsApp numbers allowed.', 'error');
+      return;
+    }
+    setWhatsappNumbers((prev) => [
+      ...prev,
+      {
+        id: `wa-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        label: prev.length === 0 ? 'Customer Support' : '',
+        number: '',
+      },
+    ]);
+  };
+
+  const updateWhatsappRow = (id: string, field: 'label' | 'number', value: string) => {
+    setWhatsappNumbers((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, [field]: value } : item))
+    );
+  };
+
+  const removeWhatsappRow = (id: string) => {
+    setWhatsappNumbers((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const makePrimaryWhatsapp = (id: string) => {
+    setWhatsappNumbers((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (!target) return prev;
+      return [target, ...prev.filter((item) => item.id !== id)];
+    });
+  };
+
   const handleSave = async () => {
+    const nonEmptyRows = whatsappNumbers.filter((item) => item.number.trim() !== '' || item.label.trim() !== '');
+    const invalidRow = nonEmptyRows.find((item) => normalizeWhatsAppNumber(item.number).length < 7);
+    if (invalidRow) {
+      showToast('Please enter a valid WhatsApp phone number (at least 7 digits) or remove empty rows.', 'error');
+      return;
+    }
+
+    const cleanedWhatsappList = extractValidWhatsAppContacts(nonEmptyRows);
+    const syncedSocialLinks = {
+      ...socialLinks,
+      instagram: socialLinks.instagram.trim(),
+      facebook: socialLinks.facebook.trim(),
+      twitter: socialLinks.twitter.trim(),
+      whatsapp: cleanedWhatsappList[0]?.number || '',
+    };
+
     setSaving(true);
     try {
       await setDoc(doc(db, 'settings', 'global'), {
         landingVideoUrl: videoUrl.trim(),
         mobileLandingVideoUrl: mobileVideoUrl.trim(),
         logoUrl: logoUrl.trim(),
-        socialLinks,
+        whatsappNumbers: cleanedWhatsappList,
+        socialLinks: syncedSocialLinks,
         contactEmail: contactEmail.trim(),
         automationEmail: automationEmail.trim(),
         updatedAt: serverTimestamp()
       }, { merge: true });
+      setWhatsappNumbers(cleanedWhatsappList);
+      setSocialLinks(syncedSocialLinks);
       await refreshSettings();
       showToast('Settings updated successfully.', 'success');
     } catch (error) {
@@ -389,15 +444,6 @@ export default function SettingsManagement() {
               />
             </div>
             <div className="space-y-2">
-              <label className="text-[10px] font-mono uppercase tracking-widest text-neutral-400">WhatsApp (Phone Number Only)</label>
-              <input
-                value={socialLinks.whatsapp}
-                onChange={(e) => setSocialLinks({ ...socialLinks, whatsapp: e.target.value })}
-                placeholder="201234567890"
-                className="w-full bg-black border border-white/10 rounded-xl p-3.5 focus:border-white transition-colors outline-none font-mono text-xs"
-              />
-            </div>
-            <div className="space-y-2">
               <label className="text-[10px] font-mono uppercase tracking-widest text-neutral-400">Contact Email</label>
               <input
                 type="email"
@@ -407,7 +453,7 @@ export default function SettingsManagement() {
                 className="w-full bg-black border border-white/10 rounded-xl p-3.5 focus:border-white transition-colors outline-none font-mono text-xs"
               />
             </div>
-            <div className="space-y-2 md:col-span-2">
+            <div className="space-y-2">
               <label className="text-[10px] font-mono uppercase tracking-widest text-blue-400">Extra Order Notification Email (Optional)</label>
               <input
                 type="email"
@@ -416,10 +462,134 @@ export default function SettingsManagement() {
                 placeholder="orders@aurora.suite"
                 className="w-full bg-black border border-blue-500/20 rounded-xl p-3.5 focus:border-blue-400 transition-colors outline-none font-mono text-xs"
               />
-              <p className="text-[9px] font-mono text-neutral-500 uppercase tracking-widest">
-                Every new order automatically emails the customer AND all admins in Manage Admins + this email.
-              </p>
             </div>
+          </div>
+
+          {/* WhatsApp Contact Numbers Manager */}
+          <div className="p-5 bg-black/50 border border-white/10 rounded-2xl space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="p-2.5 bg-[#25D366]/10 border border-[#25D366]/25 rounded-xl shrink-0">
+                  <MessageCircle className="w-4 h-4 text-[#25D366]" />
+                </div>
+                <div className="space-y-1">
+                  <h4 className="text-xs font-mono uppercase tracking-widest text-white font-bold">
+                    WhatsApp Contact Numbers
+                  </h4>
+                  <p className="text-[10px] font-mono text-neutral-400 leading-relaxed">
+                    Add, edit, reorder, or remove any WhatsApp numbers shown to customers across the storefront, footer, and checkout.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={addWhatsappRow}
+                className="px-4 py-2.5 bg-white text-black hover:bg-neutral-200 rounded-xl font-mono text-[10px] uppercase tracking-widest font-bold transition-colors flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Number</span>
+              </button>
+            </div>
+
+            {whatsappNumbers.length === 0 ? (
+              <div className="p-6 border border-dashed border-white/10 rounded-xl text-center space-y-2">
+                <p className="text-[11px] font-mono text-neutral-400 uppercase tracking-widest">
+                  No WhatsApp numbers configured
+                </p>
+                <p className="text-[10px] font-mono text-neutral-500">
+                  Click &ldquo;Add Number&rdquo; to publish one or more WhatsApp numbers (e.g. 01012345678 or +201012345678).
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {whatsappNumbers.map((item, idx) => {
+                  const normalized = normalizeWhatsAppNumber(item.number);
+                  const isValid = normalized.length >= 7;
+                  return (
+                    <div
+                      key={item.id}
+                      className="p-4 bg-black/70 border border-white/10 rounded-xl space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-widest">
+                        <div className="flex items-center gap-2 text-neutral-400 tabular-nums">
+                          <span>#{idx + 1}</span>
+                          {idx === 0 && (
+                            <>
+                              <span aria-hidden="true">/</span>
+                              <span className="text-[#25D366] font-bold">Primary Contact</span>
+                            </>
+                          )}
+                          {isValid && (
+                            <>
+                              <span aria-hidden="true">/</span>
+                              <span className="text-neutral-500 lowercase">wa.me/{normalized}</span>
+                            </>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-3">
+                          {idx > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => makePrimaryWhatsapp(item.id)}
+                              className="text-neutral-400 hover:text-white transition-colors flex items-center gap-1 whitespace-nowrap"
+                              title="Set as Primary Contact"
+                            >
+                              <ArrowUp className="w-3 h-3" />
+                              <span>Set Primary</span>
+                            </button>
+                          )}
+                          {isValid && (
+                            <a
+                              href={buildWhatsAppUrl(item.number)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-[#25D366] hover:underline flex items-center gap-1 whitespace-nowrap"
+                            >
+                              <span>Test</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => removeWhatsappRow(item.id)}
+                            className="text-red-400 hover:text-red-300 transition-colors flex items-center gap-1 whitespace-nowrap"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Remove</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                          <label className="text-[9px] font-mono uppercase tracking-widest text-neutral-500">
+                            Label / Department (Optional)
+                          </label>
+                          <input
+                            value={item.label}
+                            onChange={(e) => updateWhatsappRow(item.id, 'label', e.target.value)}
+                            placeholder="e.g. Customer Support, Orders, Sales"
+                            className="w-full bg-neutral-950 border border-white/10 rounded-lg px-3 py-2.5 focus:border-white transition-colors outline-none font-mono text-xs"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[9px] font-mono uppercase tracking-widest text-neutral-500">
+                            WhatsApp Number
+                          </label>
+                          <input
+                            type="tel"
+                            value={item.number}
+                            onChange={(e) => updateWhatsappRow(item.id, 'number', e.target.value)}
+                            placeholder="01012345678 or +201012345678"
+                            className="w-full bg-neutral-950 border border-white/10 rounded-lg px-3 py-2.5 focus:border-white transition-colors outline-none font-mono text-xs tabular-nums"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div className="p-5 bg-black/50 border border-white/10 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
