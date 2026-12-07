@@ -1,12 +1,11 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { ArrowRight, ShoppingBag, User as UserIcon } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
 import ProductCard from '../components/ProductCard';
-import LegalModal, { LegalTopic } from '../components/LegalModal';
 import AuroraBulletin from '../components/AuroraBulletin';
 import { updatePageSEO } from '../lib/seo';
 import { optimizeImageUrl, optimizeVideoUrl } from '../lib/media';
@@ -23,10 +22,8 @@ export default function LandingPage() {
   const [isEntering, setIsEntering] = useState(hasEnteredThisSession);
   const [showContent, setShowContent] = useState(hasEnteredThisSession);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(detectMobilePortrait);
-  const [legalTopic, setLegalTopic] = useState<LegalTopic>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
-  const navigate = useNavigate();
   const { setIsCartOpen, cart } = useCart();
   const { user, isAdmin } = useAuth();
   const { settings, products, productsLoading } = useStore();
@@ -90,7 +87,11 @@ export default function LandingPage() {
   };
 
   return (
-    <div className="relative min-h-screen bg-black overflow-hidden selection:bg-white selection:text-black">
+    <div
+      className={`relative bg-black selection:bg-white selection:text-black ${
+        showContent ? 'min-h-screen overflow-x-hidden' : 'h-screen overflow-hidden'
+      }`}
+    >
       {/* Intro Overlay */}
       <AnimatePresence>
         {!showContent && (
@@ -150,94 +151,94 @@ export default function LandingPage() {
         )}
       </AnimatePresence>
 
-      {/* Main Website Content */}
-      {showContent && (
-        <div className="min-h-screen bg-black">
-          <nav className="p-4 md:p-8 flex justify-between items-center border-b border-white/5 sticky top-0 bg-black/85 backdrop-blur-md z-40">
-            <div className="cursor-pointer" onClick={() => navigate('/')}>
-              {optimizedLogoUrl ? (
-                <img src={optimizedLogoUrl} alt="Aurora Brand Logo" className="h-6 md:h-8 w-auto brightness-200" />
-              ) : (
-                <div className="text-xl md:text-2xl font-display tracking-tighter">AURORA</div>
-              )}
-            </div>
-            <div className="flex items-center gap-4 md:gap-8 font-mono text-[10px] md:text-xs uppercase tracking-widest">
-              <button onClick={() => navigate('/shop')} className="hover:text-white/60 transition-colors">
-                Shop
-              </button>
-              {isAdmin && (
-                <button
-                  onClick={() => navigate('/admin')}
-                  className="px-3 py-1.5 border border-white/15 bg-white/5 hover:bg-white hover:text-black text-neutral-200 transition-colors text-[10px] font-mono uppercase tracking-[0.2em]"
-                  title="Admin Control"
-                >
-                  Admin
-                </button>
-              )}
-              <button
-                onClick={() => navigate(user ? '/profile' : '/auth')}
-                className="p-2 text-neutral-400 hover:text-white transition-colors"
-                aria-label="Account"
+      {/* Main Website Content (kept mounted for instant transition and search engine indexing) */}
+      <div className="min-h-screen bg-black" aria-hidden={!showContent}>
+        <nav className="p-4 md:p-8 flex justify-between items-center border-b border-white/5 sticky top-0 bg-black/85 backdrop-blur-md z-40">
+          <Link to="/" className="cursor-pointer block">
+            {optimizedLogoUrl ? (
+              <img src={optimizedLogoUrl} alt="Aurora Brand Logo" className="h-6 md:h-8 w-auto brightness-200" />
+            ) : (
+              <div className="text-xl md:text-2xl font-display tracking-tighter">AURORA</div>
+            )}
+          </Link>
+          <div className="flex items-center gap-4 md:gap-8 font-mono text-[10px] md:text-xs uppercase tracking-widest">
+            <Link to="/shop" className="hover:text-white/60 transition-colors whitespace-nowrap">
+              Shop
+            </Link>
+            {isAdmin && (
+              <Link
+                to="/admin"
+                className="px-3 py-1.5 border border-white/15 bg-white/5 hover:bg-white hover:text-black text-neutral-200 transition-colors text-[10px] font-mono uppercase tracking-[0.2em] whitespace-nowrap"
+                title="Admin Control"
               >
-                <UserIcon className="w-5 h-5 md:w-6 md:h-6" strokeWidth={1} />
-              </button>
-              <button
-                onClick={() => setIsCartOpen(true)}
-                className="relative p-2 text-neutral-400 hover:text-white transition-colors"
-                aria-label="Shopping Bag"
-              >
-                <ShoppingBag className="w-5 h-5 md:w-6 md:h-6" strokeWidth={1} />
-                {cart.length > 0 && (
-                  <span className="absolute top-1 right-1 w-3.5 h-3.5 md:w-4 md:h-4 bg-white text-black text-[8px] font-bold rounded-full flex items-center justify-center tabular-nums">
-                    {cart.length}
-                  </span>
-                )}
-              </button>
-            </div>
-          </nav>
-
-          <main className="max-w-7xl mx-auto px-4 md:px-8 pt-16 md:pt-24 pb-24 md:pb-48">
-            <motion.div
-              initial={{ opacity: 0, y: 18 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-              className="flex flex-col items-center text-center space-y-8 md:space-y-12"
+                Admin
+              </Link>
+            )}
+            <Link
+              to={user ? '/profile' : '/auth'}
+              className="p-2 text-neutral-400 hover:text-white transition-colors"
+              aria-label="Account"
             >
+              <UserIcon className="w-5 h-5 md:w-6 md:h-6" strokeWidth={1} />
+            </Link>
+            <button
+              type="button"
+              onClick={() => setIsCartOpen(true)}
+              className="relative p-2 text-neutral-400 hover:text-white transition-colors"
+              aria-label="Shopping Bag"
+            >
+              <ShoppingBag className="w-5 h-5 md:w-6 md:h-6" strokeWidth={1} />
+              {cart.length > 0 && (
+                <span className="absolute top-1 right-1 w-3.5 h-3.5 md:w-4 md:h-4 bg-white text-black text-[8px] font-bold rounded-full flex items-center justify-center tabular-nums">
+                  {cart.length}
+                </span>
+              )}
+            </button>
+          </div>
+        </nav>
+
+        <main className="max-w-7xl mx-auto px-4 md:px-8 pt-16 md:pt-24 pb-24 md:pb-48">
+          <motion.div
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+            className="flex flex-col items-center text-center space-y-8 md:space-y-12"
+          >
+            <div className="space-y-4">
+              <p className="text-[10px] font-mono tracking-[0.3em] md:tracking-[0.5em] text-neutral-500 uppercase">
+                Aurora Brand / Series 01
+              </p>
+              <h1 className="text-5xl md:text-[8rem] lg:text-[12rem] font-display leading-[0.85] tracking-tighter uppercase">
+                Obsidian<br />Minimalism
+              </h1>
+            </div>
+
+            <Link
+              to="/shop"
+              className="mt-4 md:mt-8 px-8 md:px-12 py-4 md:py-5 bg-white text-black font-mono font-bold tracking-widest text-[10px] md:text-xs uppercase hover:bg-neutral-200 transition-all active:scale-95 shadow-2xl hover:shadow-white/10 inline-block"
+            >
+              Enter Collection
+            </Link>
+          </motion.div>
+
+          {/* Featured Products Grid */}
+          <div className="mt-28 md:mt-48 space-y-14">
+            <div className="flex flex-col md:flex-row md:justify-between md:items-end gap-6 text-center md:text-left">
               <div className="space-y-4">
-                <p className="text-[10px] font-mono tracking-[0.3em] md:tracking-[0.5em] text-neutral-500 uppercase">
-                  Aurora Brand / Series 01
-                </p>
-                <h1 className="text-5xl md:text-[8rem] lg:text-[12rem] font-display leading-[0.85] tracking-tighter uppercase">
-                  Obsidian<br />Minimalism
-                </h1>
+                <span className="text-[10px] font-mono text-neutral-500 uppercase tracking-[0.5em] block">
+                  Selected Works
+                </span>
+                <h2 className="text-4xl md:text-6xl font-display uppercase tracking-tight leading-none">
+                  Essential Pieces
+                </h2>
               </div>
-
-              <button
-                onClick={() => navigate('/shop')}
-                className="mt-4 md:mt-8 px-8 md:px-12 py-4 md:py-5 bg-white text-black font-mono font-bold tracking-widest text-[10px] md:text-xs uppercase hover:bg-neutral-200 transition-all active:scale-95 shadow-2xl hover:shadow-white/10"
+              <Link
+                to="/shop"
+                className="group flex items-center justify-center gap-3 text-[10px] font-mono uppercase tracking-[0.3em] text-neutral-400 hover:text-white transition-all py-4 px-8 border border-white/5 hover:border-white/20"
               >
-                Enter Collection
-              </button>
-            </motion.div>
-
-            {/* Featured Products Grid */}
-            <div className="mt-28 md:mt-48 space-y-14">
-              <div className="flex flex-col md:flex-row md:justify-between md:items-end gap-6 text-center md:text-left">
-                <div className="space-y-4">
-                  <span className="text-[10px] font-mono text-neutral-500 uppercase tracking-[0.5em] block">
-                    Selected Works
-                  </span>
-                  <h2 className="text-4xl md:text-6xl font-display uppercase tracking-tight leading-none">
-                    Essential Pieces
-                  </h2>
-                </div>
-                <button
-                  onClick={() => navigate('/shop')}
-                  className="group flex items-center justify-center gap-3 text-[10px] font-mono uppercase tracking-[0.3em] text-neutral-400 hover:text-white transition-all py-4 px-8 border border-white/5 hover:border-white/20"
-                >
-                  View Collection <ArrowRight className="w-3 h-3 group-hover:translate-x-1 transition-transform" />
-                </button>
-              </div>
+                View Collection <ArrowRight className="w-3 h-3 group-hover:translate-x-1 transition-transform" />
+              </Link>
+            </div>
 
               {productsLoading && featuredProducts.length === 0 ? (
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-x-4 md:gap-x-8 gap-y-12">
@@ -262,16 +263,16 @@ export default function LandingPage() {
                     { name: 'PANTS', category: 'pants', desc: 'Sculpted Silhouettes', accent: 'from-zinc-900 via-neutral-950 to-black' },
                     { name: 'JACKETS', category: 'jackets', desc: 'Elemental Protection', accent: 'from-stone-900 via-neutral-950 to-black' },
                   ].map((cat) => (
-                    <div
+                    <Link
                       key={cat.name}
+                      to={`/shop?category=${cat.category}`}
                       className={`group relative aspect-[3/4] bg-gradient-to-br ${cat.accent} overflow-hidden flex flex-col justify-end p-8 md:p-12 cursor-pointer hover:brightness-125 transition-all`}
-                      onClick={() => navigate(`/shop?category=${cat.category}`)}
                     >
                       <div className="relative z-10 space-y-2 text-left">
                         <span className="text-[10px] font-mono text-neutral-500 uppercase tracking-widest">{cat.desc}</span>
                         <h3 className="text-3xl md:text-4xl font-display">{cat.name}</h3>
                       </div>
-                    </div>
+                    </Link>
                   ))}
                 </div>
               )}
@@ -285,9 +286,9 @@ export default function LandingPage() {
             <div className="max-w-7xl mx-auto">
               <div className="grid grid-cols-1 md:grid-cols-4 gap-12 md:gap-20 mb-20">
                 <div className="col-span-1 md:col-span-2 space-y-8">
-                  <div className="text-4xl font-display tracking-tighter uppercase cursor-pointer flex items-center gap-3" onClick={() => navigate('/')}>
+                  <Link to="/" className="text-4xl font-display tracking-tighter uppercase cursor-pointer inline-flex items-center gap-3">
                     {optimizedLogoUrl ? <img src={optimizedLogoUrl} alt="Aurora Brand" className="h-10 brightness-200" /> : 'AURORA'}
-                  </div>
+                  </Link>
                   <p className="text-sm font-mono text-neutral-500 uppercase tracking-[0.2em] leading-loose max-w-md">
                     Architectural minimalist garments crafted for daily form and function. Shop hoodies, jackets, oversized shirts, pants, and curated sets.
                   </p>
@@ -299,24 +300,24 @@ export default function LandingPage() {
                   </h4>
                   <ul className="space-y-4 text-[11px] font-mono uppercase tracking-[0.25em] text-neutral-500">
                     <li>
-                      <button onClick={() => navigate('/shop')} className="hover:text-white transition-colors">
+                      <Link to="/shop" className="hover:text-white transition-colors">
                         Every Piece
-                      </button>
+                      </Link>
                     </li>
                     <li>
-                      <button onClick={() => navigate('/shop?status=new')} className="hover:text-white transition-colors">
+                      <Link to="/shop?status=new" className="hover:text-white transition-colors">
                         New Releases
-                      </button>
+                      </Link>
                     </li>
                     <li>
-                      <button onClick={() => navigate('/shop?category=hoodies')} className="hover:text-white transition-colors">
+                      <Link to="/shop?category=hoodies" className="hover:text-white transition-colors">
                         Hoodies
-                      </button>
+                      </Link>
                     </li>
                     <li>
-                      <button onClick={() => navigate('/shop?category=sets')} className="hover:text-white transition-colors">
+                      <Link to="/shop?category=sets" className="hover:text-white transition-colors">
                         Curated Sets
-                      </button>
+                      </Link>
                     </li>
                   </ul>
                 </div>
@@ -365,23 +366,20 @@ export default function LandingPage() {
                 </div>
 
                 <div className="flex flex-wrap justify-center gap-x-8 gap-y-3 text-neutral-500 font-mono text-[9px] uppercase tracking-[0.3em]">
-                  <button type="button" onClick={() => setLegalTopic('privacy')} className="hover:text-white transition-colors">
+                  <Link to="/privacy" className="hover:text-white transition-colors">
                     Privacy Policy
-                  </button>
-                  <button type="button" onClick={() => setLegalTopic('terms')} className="hover:text-white transition-colors">
+                  </Link>
+                  <Link to="/terms" className="hover:text-white transition-colors">
                     Terms of Use
-                  </button>
-                  <button type="button" onClick={() => setLegalTopic('shipping')} className="hover:text-white transition-colors">
-                    Shipping & Returns
-                  </button>
+                  </Link>
+                  <Link to="/shipping" className="hover:text-white transition-colors">
+                    Shipping &amp; Returns
+                  </Link>
                 </div>
               </div>
             </div>
           </footer>
-        </div>
-      )}
-
-      <LegalModal topic={legalTopic} onClose={() => setLegalTopic(null)} contactEmail={contactEmail} />
+      </div>
     </div>
   );
 }
