@@ -3,6 +3,7 @@ import { collection, doc, getDoc, getDocs, orderBy, query } from 'firebase/fires
 import { db } from '../lib/firebase';
 import { Product } from '../types';
 import { extractValidWhatsAppContacts, WhatsAppContact } from '../lib/whatsapp';
+import { DEFAULT_CATEGORIES, normalizeCategories, StoreCategory } from '../lib/categories';
 
 export interface GlobalStoreSettings {
   landingVideoUrl: string;
@@ -12,6 +13,7 @@ export interface GlobalStoreSettings {
   automationEmail: string;
   adminEmails: string[];
   whatsappNumbers: WhatsAppContact[];
+  categories: StoreCategory[];
   socialLinks: {
     instagram?: string;
     facebook?: string;
@@ -42,6 +44,7 @@ const DEFAULT_SETTINGS: GlobalStoreSettings = {
   automationEmail: '',
   adminEmails: [],
   whatsappNumbers: [],
+  categories: DEFAULT_CATEGORIES,
   socialLinks: {},
 };
 
@@ -52,6 +55,7 @@ function readCachedSettings(): { settings: GlobalStoreSettings; hasCache: boolea
     if (!raw) return { settings: DEFAULT_SETTINGS, hasCache: false };
     const parsed = JSON.parse(raw) as Partial<GlobalStoreSettings>;
     const whatsappNumbers = extractValidWhatsAppContacts(parsed.whatsappNumbers, parsed.socialLinks?.whatsapp);
+    const parsedCategories = normalizeCategories(parsed.categories);
     return {
       hasCache: true,
       settings: {
@@ -62,6 +66,7 @@ function readCachedSettings(): { settings: GlobalStoreSettings; hasCache: boolea
         automationEmail: parsed.automationEmail || '',
         adminEmails: Array.isArray(parsed.adminEmails) ? parsed.adminEmails : [],
         whatsappNumbers,
+        categories: parsedCategories ?? DEFAULT_CATEGORIES,
         socialLinks: parsed.socialLinks || {},
       },
     };
@@ -109,6 +114,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (docSnap.exists()) {
         const data = docSnap.data();
         const whatsappNumbers = extractValidWhatsAppContacts(data.whatsappNumbers, data.socialLinks?.whatsapp);
+        const remoteCategories = normalizeCategories(data.categories);
         const next: GlobalStoreSettings = {
           landingVideoUrl: data.landingVideoUrl || DEFAULT_VIDEO,
           mobileLandingVideoUrl: data.mobileLandingVideoUrl || '',
@@ -119,6 +125,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             ? data.adminEmails.map((e: string) => String(e).trim().toLowerCase()).filter(Boolean)
             : [],
           whatsappNumbers,
+          categories: remoteCategories ?? DEFAULT_CATEGORIES,
           socialLinks: data.socialLinks || {},
         };
         setSettings(next);

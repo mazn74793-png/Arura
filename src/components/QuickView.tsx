@@ -9,6 +9,8 @@ import { cn } from '../lib/utils';
 import { formatPrice } from '../lib/currency';
 import SwipeableGallery from './SwipeableGallery';
 import ImageZoomModal from './ImageZoomModal';
+import { useStore } from '../context/StoreContext';
+import { getCategoryLabel } from '../lib/categories';
 
 interface QuickViewProps {
   product: Product;
@@ -20,6 +22,7 @@ export default function QuickView({ product, isOpen, onClose }: QuickViewProps) 
   const navigate = useNavigate();
   const { addToCart, setIsCartOpen } = useCart();
   const { wishlist, toggleWishlist, user } = useAuth();
+  const { settings } = useStore();
   const [selectedSize, setSelectedSize] = useState(product.sizes[0] || '');
   const [selectedColor, setSelectedColor] = useState(product.colors?.[0]?.name || '');
   const [activeImageIndex, setActiveImageIndex] = useState(0);
@@ -105,7 +108,9 @@ export default function QuickView({ product, isOpen, onClose }: QuickViewProps) 
 
           <div className="p-8 md:p-12 space-y-8 overflow-y-auto max-h-[80vh] md:max-h-full">
             <div className="space-y-4">
-              <p className="text-[10px] font-mono text-neutral-500 uppercase tracking-widest">{product.category}</p>
+              <p className="text-[10px] font-mono text-neutral-500 uppercase tracking-widest">
+                {getCategoryLabel(settings.categories, product.category)}
+              </p>
               <h2 className="text-3xl md:text-4xl font-display uppercase tracking-tighter leading-tight">{product.name}</h2>
               <div className="flex items-center gap-4">
                 {product.originalPrice && product.originalPrice > product.price && (

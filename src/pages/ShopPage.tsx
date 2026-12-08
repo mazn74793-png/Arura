@@ -12,6 +12,7 @@ import { useStore } from '../context/StoreContext';
 import { updatePageSEO, resolveAbsoluteUrl } from '../lib/seo';
 import { optimizeImageUrl } from '../lib/media';
 import { buildWhatsAppUrl, extractValidWhatsAppContacts, formatWhatsAppDisplay } from '../lib/whatsapp';
+import { getCategoryLabel } from '../lib/categories';
 
 export default function ShopPage() {
   const { settings, products: allProducts, productsLoading: loading } = useStore();
@@ -35,18 +36,10 @@ export default function ShopPage() {
   const whatsappContacts = extractValidWhatsAppContacts(settings.whatsappNumbers, socialLinks?.whatsapp);
   const contactEmail = settings.contactEmail;
 
-  const categories: { id: Category | 'all'; label: string }[] = [
-    { id: 'all', label: 'All' },
-    { id: 'pants', label: 'Pants' },
-    { id: 'shirt', label: 'Shirts' },
-    { id: 'basic-tops', label: 'Basic Tops' },
-    { id: 'sets', label: 'Sets' },
-    { id: 'sweatshirts', label: 'Sweatshirts' },
-    { id: 'hoodies', label: 'Hoodies' },
-    { id: 'shorts', label: 'Shorts' },
-    { id: 'accessories', label: 'Accessories' },
-    { id: 'jackets', label: 'Jackets' },
-  ];
+  const categories = useMemo<{ id: Category | 'all'; label: string }[]>(
+    () => [{ id: 'all', label: 'All' }, ...settings.categories],
+    [settings.categories]
+  );
 
   useEffect(() => {
     const catParam = (searchParams.get('category') as Category | 'all') || 'all';
@@ -74,19 +67,20 @@ export default function ShopPage() {
         (p) =>
           p.name.toLowerCase().includes(qLower) ||
           p.category.toLowerCase().includes(qLower) ||
+          getCategoryLabel(settings.categories, p.category).toLowerCase().includes(qLower) ||
           (p.description && p.description.toLowerCase().includes(qLower))
       );
     }
 
     return list;
-  }, [allProducts, activeCategory, statusFilter, searchQuery]);
+  }, [allProducts, activeCategory, statusFilter, searchQuery, settings.categories]);
 
   // Dynamic SEO & Collection Structured Data with product images
   useEffect(() => {
     const categoryLabel =
       activeCategory === 'all'
         ? 'Full Collection'
-        : categories.find((c) => c.id === activeCategory)?.label || activeCategory;
+        : getCategoryLabel(settings.categories, activeCategory);
 
     updatePageSEO({
       title: `${categoryLabel} – Aurora Brand (Arura)`,
@@ -108,7 +102,7 @@ export default function ShopPage() {
             }
           : null,
     });
-  }, [activeCategory, products]);
+  }, [activeCategory, products, settings.categories]);
 
   const handleCategoryChange = (cat: Category | 'all') => {
     setActiveCategory(cat);
@@ -264,7 +258,9 @@ export default function ShopPage() {
           <div className="h-96 flex flex-col items-center justify-center space-y-6">
             <div className="font-display text-4xl md:text-6xl uppercase tracking-tighter text-white/10">Coming Soon</div>
             <div className="font-mono text-[10px] uppercase tracking-widest text-neutral-500 text-center px-4">
-              {activeCategory !== 'all' ? `${activeCategory} collection is being cataloged` : 'No results match your filter'}
+              {activeCategory !== 'all'
+                ? `${getCategoryLabel(settings.categories, activeCategory)} collection is being cataloged`
+                : 'No results match your filter'}
             </div>
             <button
               onClick={() => {

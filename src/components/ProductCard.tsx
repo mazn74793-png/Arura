@@ -4,6 +4,8 @@ import { Product } from '../types';
 import { useState, lazy, Suspense } from 'react';
 import { formatPrice } from '../lib/currency';
 import { optimizeImageUrl } from '../lib/media';
+import { useStore } from '../context/StoreContext';
+import { getCategoryLabel } from '../lib/categories';
 
 const QuickView = lazy(() => import('./QuickView'));
 
@@ -13,6 +15,7 @@ interface ProductCardProps {
 }
 
 export default function ProductCard({ product, index }: ProductCardProps) {
+  const { settings } = useStore();
   const [hasHovered, setHasHovered] = useState(false);
   const [isQuickViewOpen, setIsQuickViewOpen] = useState(false);
 
@@ -117,7 +120,9 @@ export default function ProductCard({ product, index }: ProductCardProps) {
             </div>
           </div>
           <div className="h-px w-0 group-hover:w-full bg-white/20 transition-all duration-300" />
-          <p className="text-[10px] font-mono text-neutral-600 uppercase tracking-widest">{product.category}</p>
+          <p className="text-[10px] font-mono text-neutral-600 uppercase tracking-widest">
+            {getCategoryLabel(settings.categories, product.category)}
+          </p>
         </Link>
       </div>
 

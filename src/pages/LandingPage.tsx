@@ -260,14 +260,25 @@ export default function LandingPage() {
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-px bg-white/5 border border-white/5">
-                  {[
-                    { name: 'HOODIES', category: 'hoodies', desc: 'Heavyweight Fleece', accent: 'from-neutral-900 via-neutral-950 to-black' },
-                    { name: 'PANTS', category: 'pants', desc: 'Sculpted Silhouettes', accent: 'from-zinc-900 via-neutral-950 to-black' },
-                    { name: 'JACKETS', category: 'jackets', desc: 'Elemental Protection', accent: 'from-stone-900 via-neutral-950 to-black' },
-                  ].map((cat) => (
+                  {(settings.categories.length > 0
+                    ? settings.categories.slice(0, 3).map((cat, idx) => ({
+                        name: cat.label.toUpperCase(),
+                        category: cat.id,
+                        desc: 'Curated Collection',
+                        accent:
+                          idx === 0
+                            ? 'from-neutral-900 via-neutral-950 to-black'
+                            : idx === 1
+                              ? 'from-zinc-900 via-neutral-950 to-black'
+                              : 'from-stone-900 via-neutral-950 to-black',
+                      }))
+                    : [
+                        { name: 'COLLECTION', category: '', desc: 'Minimalist Streetwear', accent: 'from-neutral-900 via-neutral-950 to-black' },
+                      ]
+                  ).map((cat) => (
                     <Link
                       key={cat.name}
-                      to={`/shop?category=${cat.category}`}
+                      to={cat.category ? `/shop?category=${cat.category}` : '/shop'}
                       className={`group relative aspect-[3/4] bg-gradient-to-br ${cat.accent} overflow-hidden flex flex-col justify-end p-8 md:p-12 cursor-pointer hover:brightness-125 transition-all`}
                     >
                       <div className="relative z-10 space-y-2 text-left">
@@ -311,16 +322,13 @@ export default function LandingPage() {
                         New Releases
                       </Link>
                     </li>
-                    <li>
-                      <Link to="/shop?category=hoodies" className="hover:text-white transition-colors">
-                        Hoodies
-                      </Link>
-                    </li>
-                    <li>
-                      <Link to="/shop?category=sets" className="hover:text-white transition-colors">
-                        Curated Sets
-                      </Link>
-                    </li>
+                    {settings.categories.slice(0, 4).map((cat) => (
+                      <li key={cat.id}>
+                        <Link to={`/shop?category=${cat.id}`} className="hover:text-white transition-colors">
+                          {cat.label}
+                        </Link>
+                      </li>
+                    ))}
                   </ul>
                 </div>
 

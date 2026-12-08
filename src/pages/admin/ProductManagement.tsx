@@ -6,6 +6,8 @@ import {
   deleteDoc,
   doc,
   updateDoc,
+  setDoc,
+  writeBatch,
   serverTimestamp,
   query,
   orderBy,
@@ -25,6 +27,10 @@ import {
   CheckCircle2,
   AlertCircle,
   BellRing,
+  Tag,
+  ArrowUp,
+  ArrowDown,
+  RotateCcw,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { uploadToCloudinary } from '../../lib/cloudinary';
@@ -32,24 +38,25 @@ import { motion, AnimatePresence } from 'motion/react';
 import { formatPrice } from '../../lib/currency';
 import { sendNewDropEmail } from '../../lib/email';
 import { useStore } from '../../context/StoreContext';
-
-const CATEGORY_OPTIONS: { id: Category; label: string }[] = [
-  { id: 'shirt', label: 'Shirts' },
-  { id: 'pants', label: 'Pants' },
-  { id: 'basic-tops', label: 'Basic Tops' },
-  { id: 'sets', label: 'Sets' },
-  { id: 'sweatshirts', label: 'Sweatshirts' },
-  { id: 'hoodies', label: 'Hoodies' },
-  { id: 'shorts', label: 'Shorts' },
-  { id: 'accessories', label: 'Accessories' },
-  { id: 'jackets', label: 'Jackets' },
-];
+import {
+  DEFAULT_CATEGORIES,
+  getCategoryLabel,
+  slugifyCategoryId,
+  StoreCategory,
+} from '../../lib/categories';
 
 export default function ProductManagement() {
-  const { refreshProducts } = useStore();
+  const { settings, refreshProducts, refreshSettings } = useStore();
+  const categories = settings.categories;
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [draftCategoryLabels, setDraftCategoryLabels] = useState<Record<string, string>>({});
+  const [savingCategories, setSavingCategories] = useState(false);
+  const [pendingDeleteCatId, setPendingDeleteCatId] = useState<string | null>(null);
+  const [reassignTargetCatId, setReassignTargetCatId] = useState<string>('');
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -72,7 +79,7 @@ export default function ProductManagement() {
     price: '',
     originalPrice: '',
     status: 'none' as 'sale' | 'sold' | 'new' | 'none',
-    category: 'shirt' as Category,
+    category: (categories[0]?.id || 'shirt') as Category,
     gender: 'unisex' as Gender,
     images: [] as string[],
     sizes: ['S', 'M', 'L', 'XL'],
@@ -240,13 +247,153 @@ export default function ProductManagement() {
       price: '',
       originalPrice: '',
       status: 'none',
-      category: 'shirt',
+      category: categories[0]?.id || 'shirt',
       gender: 'unisex',
       images: [],
       sizes: ['S', 'M', 'L', 'XL'],
       colors: [],
     });
     setManualImageUrl('');
+  };
+
+  const persistCategories = async (nextCategories: StoreCategory[], successMessage: string) => {
+    setSavingCategories(true);
+    try {
+      await setDoc(
+        doc(db, 'settings', 'global'),
+        {
+          categories: nextCategories,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      await refreshSettings();
+      showToast(successMessage, 'success');
+    } catch (err) {
+      console.error('Failed to update categories:', err);
+      showToast('Failed to update categories. Check admin permissions.', 'error');
+    } finally {
+      setSavingCategories(false);
+    }
+  };
+
+  const openCategoryModal = () => {
+    const initialDrafts: Record<string, string> = {};
+    categories.forEach((c) => {
+      initialDrafts[c.id] = c.label;
+    });
+    setDraftCategoryLabels(initialDrafts);
+    setNewCategoryName('');
+    setPendingDeleteCatId(null);
+    setReassignTargetCatId('');
+    setIsCategoryModalOpen(true);
+  };
+
+  const handleAddCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const label = newCategoryName.trim();
+    if (!label) return;
+    if (categories.some((c) => c.label.toLowerCase() === label.toLowerCase())) {
+      showToast('A category with this name already exists.', 'error');
+      return;
+    }
+
+    const id = slugifyCategoryId(
+      label,
+      categories.map((c) => c.id)
+    );
+    const nextCategories = [...categories, { id, label: label.slice(0, 60) }];
+    setNewCategoryName('');
+    setDraftCategoryLabels((prev) => ({ ...prev, [id]: label.slice(0, 60) }));
+    await persistCategories(nextCategories, `Category "${label}" added.`);
+  };
+
+  const handleRenameCategory = async (catId: string) => {
+    const nextLabel = (draftCategoryLabels[catId] || '').trim();
+    const current = categories.find((c) => c.id === catId);
+    if (!current || !nextLabel) {
+      showToast('Category name cannot be empty.', 'error');
+      return;
+    }
+    if (nextLabel === current.label) return;
+    if (categories.some((c) => c.id !== catId && c.label.toLowerCase() === nextLabel.toLowerCase())) {
+      showToast('Another category already uses this name.', 'error');
+      return;
+    }
+
+    const nextCategories = categories.map((c) =>
+      c.id === catId ? { ...c, label: nextLabel.slice(0, 60) } : c
+    );
+    await persistCategories(nextCategories, `Category renamed to "${nextLabel}".`);
+  };
+
+  const handleMoveCategory = async (index: number, direction: -1 | 1) => {
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= categories.length) return;
+    const nextCategories = [...categories];
+    const [item] = nextCategories.splice(index, 1);
+    nextCategories.splice(targetIdx, 0, item);
+    await persistCategories(nextCategories, 'Category order updated.');
+  };
+
+  const handleConfirmDeleteCategory = async (catId: string) => {
+    setSavingCategories(true);
+    try {
+      const affectedProducts = products.filter((p) => p.category === catId);
+      if (affectedProducts.length > 0 && reassignTargetCatId) {
+        const chunkSize = 400;
+        for (let i = 0; i < affectedProducts.length; i += chunkSize) {
+          const batch = writeBatch(db);
+          affectedProducts.slice(i, i + chunkSize).forEach((prod) => {
+            batch.update(doc(db, 'products', prod.id), {
+              category: reassignTargetCatId,
+              updatedAt: serverTimestamp(),
+            });
+          });
+          await batch.commit();
+        }
+      }
+
+      const nextCategories = categories.filter((c) => c.id !== catId);
+      await setDoc(
+        doc(db, 'settings', 'global'),
+        {
+          categories: nextCategories,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      if (categoryFilter === catId) {
+        setCategoryFilter('all');
+      }
+      setPendingDeleteCatId(null);
+      setReassignTargetCatId('');
+
+      await Promise.all([refreshSettings(), fetchProducts(), refreshProducts()]);
+      showToast('Category deleted.', 'success');
+    } catch (err) {
+      console.error('Failed to delete category:', err);
+      showToast('Failed to delete category.', 'error');
+    } finally {
+      setSavingCategories(false);
+    }
+  };
+
+  const handleRestoreDefaultCategories = async () => {
+    const merged = [...categories];
+    const existingIds = new Set(merged.map((c) => c.id));
+    DEFAULT_CATEGORIES.forEach((def) => {
+      if (!existingIds.has(def.id)) {
+        merged.push(def);
+      }
+    });
+    const nextDrafts: Record<string, string> = {};
+    merged.forEach((c) => {
+      nextDrafts[c.id] = c.label;
+    });
+    setDraftCategoryLabels(nextDrafts);
+    await persistCategories(merged, 'Default categories restored.');
   };
 
   const handleDelete = async (id: string) => {
@@ -295,15 +442,28 @@ export default function ProductManagement() {
       if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
+        const catLabel = getCategoryLabel(categories, p.category).toLowerCase();
         return (
           p.name.toLowerCase().includes(q) ||
           p.category.toLowerCase().includes(q) ||
+          catLabel.includes(q) ||
           p.gender.toLowerCase().includes(q)
         );
       }
       return true;
     });
-  }, [products, categoryFilter, searchQuery]);
+  }, [products, categoryFilter, searchQuery, categories]);
+
+  const archivedCategories = useMemo(() => {
+    const activeIds = new Set(categories.map((c) => c.id));
+    const extras: string[] = [];
+    products.forEach((p) => {
+      if (p.category && !activeIds.has(p.category) && !extras.includes(p.category)) {
+        extras.push(p.category);
+      }
+    });
+    return extras;
+  }, [products, categories]);
 
   return (
     <div className="space-y-6 pb-20 md:pb-0">
@@ -314,20 +474,30 @@ export default function ProductManagement() {
             Collection Inventory
           </h2>
           <p className="text-[11px] font-mono text-neutral-400 uppercase tracking-widest tabular-nums">
-            {filteredProducts.length} of {products.length} Items
+            {filteredProducts.length} of {products.length} Items · {categories.length} Categories
           </p>
         </div>
-        <button
-          onClick={() => {
-            setIsFormOpen(true);
-            setEditingProduct(null);
-            resetForm();
-          }}
-          className="w-full sm:w-auto flex items-center justify-center gap-2.5 px-6 py-3 bg-white text-black font-mono text-xs uppercase font-bold tracking-widest rounded-xl hover:bg-neutral-200 transition-colors whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add New Piece</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={openCategoryModal}
+            className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-5 py-3 bg-white/5 hover:bg-white/15 border border-white/15 text-white font-mono text-xs uppercase font-bold tracking-widest rounded-xl transition-colors whitespace-nowrap shrink-0"
+          >
+            <Tag className="w-4 h-4" />
+            <span>Categories</span>
+          </button>
+          <button
+            onClick={() => {
+              setIsFormOpen(true);
+              setEditingProduct(null);
+              resetForm();
+            }}
+            className="flex-1 sm:flex-none flex items-center justify-center gap-2.5 px-6 py-3 bg-white text-black font-mono text-xs uppercase font-bold tracking-widest rounded-xl hover:bg-neutral-200 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add New Piece</span>
+          </button>
+        </div>
       </header>
 
       {/* Search & Category Filter Bar */}
@@ -367,7 +537,7 @@ export default function ProductManagement() {
           >
             All ({products.length})
           </button>
-          {CATEGORY_OPTIONS.map((cat) => {
+          {categories.map((cat) => {
             const count = products.filter((p) => p.category === cat.id).length;
             return (
               <button
@@ -385,8 +555,245 @@ export default function ProductManagement() {
               </button>
             );
           })}
+          {archivedCategories.map((catId) => {
+            const count = products.filter((p) => p.category === catId).length;
+            return (
+              <button
+                key={catId}
+                type="button"
+                onClick={() => setCategoryFilter(catId)}
+                className={cn(
+                  'flex-none px-3.5 py-1.5 rounded-lg text-[10px] font-mono uppercase tracking-widest border transition-all whitespace-nowrap',
+                  categoryFilter === catId
+                    ? 'bg-amber-400 text-black border-amber-400 font-bold'
+                    : 'border-amber-500/20 text-amber-400/80 hover:text-amber-300 hover:bg-amber-500/10'
+                )}
+              >
+                {catId} · Archived ({count})
+              </button>
+            );
+          })}
         </div>
       </section>
+
+      {/* Manage Categories Modal */}
+      {isCategoryModalOpen && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center p-4 md:p-6 bg-black/90 backdrop-blur-md">
+          <div className="bg-neutral-950 border border-white/10 w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl md:rounded-3xl custom-scrollbar">
+            <header className="sticky top-0 bg-neutral-950/95 backdrop-blur-md p-6 border-b border-white/10 flex justify-between items-center z-10">
+              <div className="space-y-1">
+                <h3 className="text-lg md:text-xl font-display uppercase">Manage Categories</h3>
+                <p className="text-[10px] font-mono uppercase tracking-widest text-neutral-500">
+                  Add, rename, reorder, or delete categories across the store
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCategoryModalOpen(false)}
+                className="p-2 hover:bg-white/10 rounded-full transition-colors"
+                aria-label="Close categories manager"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </header>
+
+            <div className="p-6 space-y-6">
+              {/* Add Category Form */}
+              <form onSubmit={handleAddCategory} className="flex flex-col sm:flex-row gap-3">
+                <input
+                  type="text"
+                  value={newCategoryName}
+                  onChange={(e) => setNewCategoryName(e.target.value)}
+                  placeholder="New category name (e.g. Caps, Winter Drop, تيشرتات)..."
+                  maxLength={60}
+                  className="flex-1 bg-neutral-900 border border-white/10 rounded-xl px-4 py-3 focus:border-white transition-colors outline-none font-mono text-xs text-white placeholder-neutral-500"
+                />
+                <button
+                  type="submit"
+                  disabled={savingCategories || !newCategoryName.trim()}
+                  className="px-6 py-3 bg-white text-black font-mono text-xs uppercase font-bold tracking-widest rounded-xl hover:bg-neutral-200 transition-colors flex items-center justify-center gap-2 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  {savingCategories ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                  <span>Add Category</span>
+                </button>
+              </form>
+
+              {/* Categories List */}
+              {categories.length === 0 ? (
+                <div className="p-8 border border-dashed border-white/10 rounded-2xl text-center space-y-3">
+                  <p className="font-mono text-xs uppercase tracking-widest text-neutral-400">
+                    No active categories
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleRestoreDefaultCategories}
+                    disabled={savingCategories}
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-white/10 hover:bg-white hover:text-black rounded-xl text-[10px] font-mono uppercase tracking-widest transition-colors"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Restore Default Categories</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {categories.map((cat, idx) => {
+                    const count = products.filter((p) => p.category === cat.id).length;
+                    const draftValue = draftCategoryLabels[cat.id] ?? cat.label;
+                    const isDirty = draftValue.trim() !== '' && draftValue.trim() !== cat.label;
+                    const isDeleting = pendingDeleteCatId === cat.id;
+                    const otherCategories = categories.filter((c) => c.id !== cat.id);
+
+                    return (
+                      <div
+                        key={cat.id}
+                        className="p-4 bg-neutral-900/70 border border-white/10 rounded-2xl space-y-3"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={savingCategories || idx === 0}
+                              onClick={() => handleMoveCategory(idx, -1)}
+                              className="p-2 bg-black/50 border border-white/10 rounded-lg text-neutral-400 hover:text-white disabled:opacity-25 transition-colors"
+                              title="Move Up"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingCategories || idx === categories.length - 1}
+                              onClick={() => handleMoveCategory(idx, 1)}
+                              className="p-2 bg-black/50 border border-white/10 rounded-lg text-neutral-400 hover:text-white disabled:opacity-25 transition-colors"
+                              title="Move Down"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="flex-1 flex items-center gap-2 min-w-0">
+                            <input
+                              type="text"
+                              value={draftValue}
+                              maxLength={60}
+                              onChange={(e) =>
+                                setDraftCategoryLabels((prev) => ({
+                                  ...prev,
+                                  [cat.id]: e.target.value,
+                                }))
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  void handleRenameCategory(cat.id);
+                                }
+                              }}
+                              className="flex-1 min-w-0 bg-black border border-white/10 rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:border-white outline-none"
+                            />
+                            {isDirty && (
+                              <button
+                                type="button"
+                                disabled={savingCategories}
+                                onClick={() => handleRenameCategory(cat.id)}
+                                className="px-3.5 py-2 bg-white text-black rounded-xl text-[10px] font-mono uppercase font-bold tracking-widest hover:bg-neutral-200 transition-colors shrink-0"
+                              >
+                                Save
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                            <span className="text-[10px] font-mono text-neutral-500 uppercase tracking-widest tabular-nums">
+                              {count} {count === 1 ? 'piece' : 'pieces'}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={savingCategories}
+                              onClick={() => {
+                                setPendingDeleteCatId(isDeleting ? null : cat.id);
+                                setReassignTargetCatId(otherCategories[0]?.id || '');
+                              }}
+                              className="p-2 bg-red-500/10 hover:bg-red-500 border border-red-500/20 rounded-xl text-red-400 hover:text-white transition-colors"
+                              title="Delete Category"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {isDeleting && (
+                          <div className="p-3.5 bg-black/70 border border-red-500/25 rounded-xl space-y-3">
+                            {count > 0 ? (
+                              <div className="space-y-2">
+                                <p className="text-[10px] font-mono text-amber-300 uppercase tracking-wider">
+                                  This category has {count} product(s). Move them or keep uncategorized:
+                                </p>
+                                <select
+                                  value={reassignTargetCatId}
+                                  onChange={(e) => setReassignTargetCatId(e.target.value)}
+                                  className="w-full bg-neutral-900 border border-white/10 rounded-lg px-3 py-2 text-xs font-mono text-white outline-none"
+                                >
+                                  {otherCategories.map((target) => (
+                                    <option key={target.id} value={target.id}>
+                                      Move {count} item(s) to: {target.label}
+                                    </option>
+                                  ))}
+                                  <option value="">Delete category only (keep items as-is)</option>
+                                </select>
+                              </div>
+                            ) : (
+                              <p className="text-[10px] font-mono text-neutral-300 uppercase tracking-wider">
+                                Delete &ldquo;{cat.label}&rdquo;?
+                              </p>
+                            )}
+                            <div className="flex items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setPendingDeleteCatId(null)}
+                                className="px-3 py-1.5 bg-white/5 hover:bg-white/10 text-neutral-300 rounded-lg text-[10px] font-mono uppercase tracking-widest"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingCategories}
+                                onClick={() => handleConfirmDeleteCategory(cat.id)}
+                                className="px-4 py-1.5 bg-red-500 hover:bg-red-600 text-white rounded-lg text-[10px] font-mono uppercase font-bold tracking-widest"
+                              >
+                                Confirm Delete
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {categories.length > 0 && (
+                <div className="pt-4 border-t border-white/10 flex justify-between items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleRestoreDefaultCategories}
+                    disabled={savingCategories}
+                    className="inline-flex items-center gap-2 text-[10px] font-mono uppercase tracking-widest text-neutral-400 hover:text-white transition-colors"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Add Missing Defaults</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsCategoryModalOpen(false)}
+                    className="px-5 py-2.5 bg-white/10 hover:bg-white hover:text-black rounded-xl text-[10px] font-mono uppercase tracking-widest font-bold transition-colors"
+                  >
+                    Done
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Add / Edit Modal */}
       {isFormOpen && (
@@ -490,11 +897,16 @@ export default function ProductManagement() {
                         }
                         className="w-full bg-neutral-900 border border-white/10 rounded-xl p-3.5 focus:border-white transition-colors outline-none font-mono text-sm"
                       >
-                        {CATEGORY_OPTIONS.map((cat) => (
+                        {categories.map((cat) => (
                           <option key={cat.id} value={cat.id}>
                             {cat.label}
                           </option>
                         ))}
+                        {formData.category && !categories.some((c) => c.id === formData.category) && (
+                          <option value={formData.category}>
+                            {getCategoryLabel(categories, formData.category)} (Archived)
+                          </option>
+                        )}
                       </select>
                     </div>
                   </div>
@@ -873,7 +1285,7 @@ export default function ProductManagement() {
                       )}
                     </div>
                     <p className="text-[10px] font-mono text-neutral-400 uppercase tracking-widest">
-                      {product.category} / {product.gender}
+                      {getCategoryLabel(categories, product.category)} / {product.gender}
                     </p>
                   </div>
 

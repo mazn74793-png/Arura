@@ -13,6 +13,7 @@ import { optimizeImageUrl } from '../lib/media';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
+import { getCategoryLabel } from '../lib/categories';
 
 const ImageZoomModal = lazy(() => import('../components/ImageZoomModal'));
 const ProductReviews = lazy(() => import('../components/ProductReviews'));
@@ -87,11 +88,12 @@ export default function ProductDetailsPage() {
 
   useEffect(() => {
     if (!product) return;
+    const categoryLabel = getCategoryLabel(settings.categories, product.category);
     updatePageSEO({
       title: `${product.name} – Aurora Brand (Arura)`,
       description:
         product.description ||
-        `Shop ${product.name} (${product.category}) from Aurora Brand for ${formatPrice(product.price)}.`,
+        `Shop ${product.name} (${categoryLabel}) from Aurora Brand for ${formatPrice(product.price)}.`,
       image: product.images?.[0],
       jsonLd: {
         '@context': 'https://schema.org',
@@ -103,7 +105,7 @@ export default function ProductDetailsPage() {
           '@type': 'Brand',
           name: 'Aurora Brand',
         },
-        category: product.category,
+        category: categoryLabel,
         offers: {
           '@type': 'Offer',
           priceCurrency: 'EGP',
@@ -116,7 +118,7 @@ export default function ProductDetailsPage() {
         },
       },
     });
-  }, [product]);
+  }, [product, settings.categories]);
 
   const handleAddToCart = () => {
     if (!product) return;
@@ -257,7 +259,9 @@ export default function ProductDetailsPage() {
           <div className="lg:sticky lg:top-32 space-y-8 md:space-y-12">
             <header className="space-y-3 md:space-y-4">
               <div className="flex justify-between items-start">
-                <p className="text-[10px] font-mono text-neutral-500 uppercase tracking-[0.3em]">{product.category}</p>
+                <p className="text-[10px] font-mono text-neutral-500 uppercase tracking-[0.3em]">
+                  {getCategoryLabel(settings.categories, product.category)}
+                </p>
                 {product.status && product.status !== 'none' && (
                   <span
                     className={`px-3 py-1.5 text-[8px] font-mono uppercase tracking-[0.2em] border ${

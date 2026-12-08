@@ -9,7 +9,12 @@
         "description": { "type": "string" },
         "price": { "type": "number" },
         "originalPrice": { "type": "number" },
-        "category": { "type": "string", "enum": ["pants", "shirt", "basic-tops", "sets", "sweatshirts", "hoodies", "shorts", "accessories", "jackets"] },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
         "status": { "type": "string", "enum": ["sale", "sold", "new", "none"] },
         "images": { "type": "array", "items": { "type": "string" } },
         "colors": {
@@ -143,6 +148,16 @@
               "id": { "type": "string" },
               "label": { "type": "string" },
               "number": { "type": "string" }
+            }
+          }
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "label": { "type": "string" }
             }
           }
         },
