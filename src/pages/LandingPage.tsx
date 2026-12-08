@@ -154,7 +154,7 @@ export default function LandingPage() {
       </AnimatePresence>
 
       {/* Main Website Content (kept mounted for instant transition and search engine indexing) */}
-      <div className="min-h-screen bg-black" aria-hidden={!showContent}>
+      <div className="min-h-screen bg-black">
         <nav className="p-4 md:p-8 flex justify-between items-center border-b border-white/5 sticky top-0 bg-black/85 backdrop-blur-md z-40">
           <Link to="/" className="cursor-pointer block">
             {optimizedLogoUrl ? (

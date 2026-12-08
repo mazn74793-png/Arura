@@ -15,7 +15,21 @@
     <meta name="google-site-verification" content="dM0xf01hPU3CMBKSb8C49ZB4zEoqaes0wDpOR1y1jPs" />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
     <meta name="theme-color" content="#000000" />
-    <link rel="canonical" href="https://arura-two.vercel.app/" />
+    <script>
+      (function () {
+        var path = window.location.pathname || '/';
+        if (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1);
+        var canonicalUrl = window.location.origin + path;
+        var link = document.createElement('link');
+        link.rel = 'canonical';
+        link.href = canonicalUrl;
+        document.head.appendChild(link);
+        var og = document.createElement('meta');
+        og.setAttribute('property', 'og:url');
+        og.content = canonicalUrl;
+        document.head.appendChild(og);
+      })();
+    </script>
     <link rel="icon" type="image/png" sizes="512x512" href="/favicon-round.png" />
     <link rel="shortcut icon" type="image/png" href="/favicon-round.png" />
     <link rel="apple-touch-icon" href="/favicon-round.png" />
@@ -23,7 +37,6 @@
     <!-- OpenGraph -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Aurora Brand" />
-    <meta property="og:url" content="https://arura-two.vercel.app/" />
     <meta property="og:title" content="Aurora Brand (Arura) – Minimalist Streetwear & Essentials" />
     <meta
       property="og:description"
