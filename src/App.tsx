@@ -1,5 +1,5 @@
-import { lazy, Suspense } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { lazy, Suspense, useEffect, useLayoutEffect } from 'react';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigationType } from 'react-router-dom';
 import { MotionConfig } from 'motion/react';
 import LandingPage from './pages/LandingPage';
 import { StoreProvider } from './context/StoreContext';
@@ -84,6 +84,26 @@ function AppRoutes() {
   );
 }
 
+function ScrollToTop() {
+  const { pathname, search } = useLocation();
+  const navigationType = useNavigationType();
+
+  useEffect(() => {
+    if ('scrollRestoration' in window.history) {
+      window.history.scrollRestoration = 'manual';
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (navigationType === 'REPLACE' && pathname === '/shop') return;
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+  }, [pathname, search, navigationType]);
+
+  return null;
+}
+
 export default function App() {
   return (
     <MotionConfig reducedMotion="user">
@@ -91,6 +111,7 @@ export default function App() {
         <AuthProvider>
           <CartProvider>
             <Router>
+              <ScrollToTop />
               <CartDrawer />
               <AppRoutes />
             </Router>

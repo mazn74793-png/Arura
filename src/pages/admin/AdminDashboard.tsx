@@ -1,4 +1,4 @@
-import { useState, useEffect, lazy, Suspense } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, lazy, Suspense } from 'react';
 import { Routes, Route, Link, useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
@@ -40,6 +40,13 @@ export default function AdminDashboard() {
   const location = useLocation();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [pendingOrdersCount, setPendingOrdersCount] = useState(0);
+  const contentContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (contentContainerRef.current) {
+      contentContainerRef.current.scrollTop = 0;
+    }
+  }, [location.pathname]);
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -237,7 +244,7 @@ export default function AdminDashboard() {
           </div>
         </header>
 
-        <div className="p-4 md:p-8 overflow-y-auto custom-scrollbar flex-1">
+        <div ref={contentContainerRef} className="p-4 md:p-8 overflow-y-auto custom-scrollbar flex-1">
           <Suspense fallback={<AdminTabFallback />}>
             <Routes location={location}>
               <Route path="/" element={<Navigate to="/admin/products" replace />} />
