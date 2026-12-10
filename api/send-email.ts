@@ -266,6 +266,9 @@ function createTransporter() {
     port,
     secure: port === 465,
     auth: { user, pass },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
   });
 }
 
@@ -388,8 +391,13 @@ async function verifyFirebaseIdToken(idToken: string, projectId: string): Promis
     return null;
   }
 
-  const certs = await fetchGooglePublicCerts();
-  const certPem = certs[header.kid];
+  let certs = await fetchGooglePublicCerts();
+  let certPem = certs[header.kid];
+  if (!certPem) {
+    cachedCerts = null;
+    certs = await fetchGooglePublicCerts();
+    certPem = certs[header.kid];
+  }
   if (!certPem) return null;
 
   const verifier = crypto.createVerify('RSA-SHA256');
