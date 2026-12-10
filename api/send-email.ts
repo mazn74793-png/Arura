@@ -111,6 +111,10 @@ let cachedFirebaseIds: FirebaseIds | null = null;
 let cachedCerts: { keys: Record<string, string>; expiresAt: number } | null = null;
 const recentWelcomeEmails = new Map<string, number>();
 const WELCOME_COOLDOWN_MS = 10 * 60 * 1000;
+const recentNewDrops = new Map<string, number>();
+const NEW_DROP_COOLDOWN_MS = 2 * 60 * 1000;
+const recentBroadcasts = new Map<string, number>();
+const BROADCAST_COOLDOWN_MS = 60 * 1000;
 
 function getFirebaseIds(): FirebaseIds {
   if (cachedFirebaseIds) return cachedFirebaseIds;
@@ -457,7 +461,7 @@ async function verifyAdminCaller(
 }
 
 async function listCollectionEmails(
-  collectionName: 'subscribers' | 'users' | 'orders',
+  collectionName: 'subscribers' | 'users' | 'orders' | 'suppressed_emails',
   idToken: string
 ): Promise<string[]> {
   const cfg = getFirebaseIds();
@@ -1414,11 +1418,27 @@ export async function handleSendEmailRequest(
       return { status: 400, body: { ok: false, error: 'Invalid order status payload.' } };
     }
 
+    const targetEmail = body.email.trim().toLowerCase();
+    const suppressedEmails = await listCollectionEmails('suppressed_emails', authCheck.idToken);
+    const suppressedSet = new Set(suppressedEmails.map((e) => e.trim().toLowerCase()));
+    if (suppressedSet.has(targetEmail)) {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          configured: true,
+          excludedCount: 1,
+          skippedSuppressed: true,
+          message: 'Recipient email is in the excluded list; skipped sending.',
+        },
+      };
+    }
+
     const statusMail = buildOrderStatusEmail(body as OrderStatusPayload, settings, storeUrl, assetBaseUrl, replyEmail);
     try {
       await transporter.sendMail({
         from: fromHeader,
-        to: body.email.trim().toLowerCase(),
+        to: targetEmail,
         replyTo: replyEmail,
         subject: statusMail.subject,
         text: statusMail.text,
@@ -1447,19 +1467,39 @@ export async function handleSendEmailRequest(
       return { status: 400, body: { ok: false, error: 'Invalid product payload for drop notification.' } };
     }
 
-    const [subscriberEmails, userEmails, orderEmails] = await Promise.all([
+    const now = Date.now();
+    const lastDropAt = recentNewDrops.get(product.id);
+    if (lastDropAt && now - lastDropAt < NEW_DROP_COOLDOWN_MS) {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          configured: true,
+          sentCount: 0,
+          deduped: true,
+          message: 'Drop notification already sent recently for this product.',
+        },
+      };
+    }
+
+    const [subscriberEmails, userEmails, orderEmails, suppressedEmails] = await Promise.all([
       listCollectionEmails('subscribers', authCheck.idToken),
       listCollectionEmails('users', authCheck.idToken),
       listCollectionEmails('orders', authCheck.idToken),
+      listCollectionEmails('suppressed_emails', authCheck.idToken),
     ]);
 
+    const suppressedSet = new Set(suppressedEmails.map((e) => e.trim().toLowerCase()));
     const extraRecipients = Array.isArray(body.recipients) ? body.recipients.slice(0, 500) : [];
-    const audience = deduplicateEmails([
+    const rawAudience = deduplicateEmails([
       ...subscriberEmails,
       ...userEmails,
       ...orderEmails,
       ...extraRecipients,
     ]);
+    const audience = rawAudience.filter((email) => !suppressedSet.has(email));
+    const excludedCount = rawAudience.length - audience.length;
+
     if (audience.length === 0) {
       return {
         status: 200,
@@ -1467,10 +1507,19 @@ export async function handleSendEmailRequest(
           ok: true,
           configured: true,
           sentCount: 0,
-          message: 'No subscribers or customer emails found yet.',
+          excludedCount,
+          message:
+            excludedCount > 0
+              ? 'All matching contacts are currently in the excluded list.'
+              : 'No subscribers or customer emails found yet.',
         },
       };
     }
+
+    if (recentNewDrops.size > 200) {
+      recentNewDrops.clear();
+    }
+    recentNewDrops.set(product.id, now);
 
     const dropMail = buildNewDropEmail(body as NewDropPayload, settings, storeUrl, assetBaseUrl, replyEmail);
     const batchSize = 45;
@@ -1500,12 +1549,16 @@ export async function handleSendEmailRequest(
           ok: true,
           configured: true,
           sentCount,
+          excludedCount,
         },
       };
     } catch (mailError) {
+      if (sentCount === 0) {
+        recentNewDrops.delete(product.id);
+      }
       const msg = mailError instanceof Error ? mailError.message : 'SMTP send failed.';
       console.error('New drop broadcast failed:', mailError);
-      return { status: 502, body: { ok: false, configured: true, sentCount, error: msg } };
+      return { status: 502, body: { ok: false, configured: true, sentCount, excludedCount, error: msg } };
     }
   }
 
@@ -1526,12 +1579,34 @@ export async function handleSendEmailRequest(
       return { status: 400, body: { ok: false, error: 'Please complete subject, headline, and message.' } };
     }
 
-    const subscriberEmails = await listCollectionEmails('subscribers', authCheck.idToken);
-    const userEmails =
-      audienceMode === 'all' ? await listCollectionEmails('users', authCheck.idToken) : [];
+    const broadcastKey = `${audienceMode}|${subject.toLowerCase()}|${headline.toLowerCase()}`;
+    const now = Date.now();
+    const lastBroadcastAt = recentBroadcasts.get(broadcastKey);
+    if (lastBroadcastAt && now - lastBroadcastAt < BROADCAST_COOLDOWN_MS) {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          configured: true,
+          sentCount: 0,
+          deduped: true,
+          message: 'This Bulletin update was already sent moments ago.',
+        },
+      };
+    }
+
+    const [subscriberEmails, userEmails, suppressedEmails] = await Promise.all([
+      listCollectionEmails('subscribers', authCheck.idToken),
+      audienceMode === 'all' ? listCollectionEmails('users', authCheck.idToken) : Promise.resolve([]),
+      listCollectionEmails('suppressed_emails', authCheck.idToken),
+    ]);
+    const suppressedSet = new Set(suppressedEmails.map((e) => e.trim().toLowerCase()));
     const extraRecipients = Array.isArray(body.recipients) ? body.recipients.slice(0, 500) : [];
 
-    const recipients = deduplicateEmails([...subscriberEmails, ...userEmails, ...extraRecipients]);
+    const rawRecipients = deduplicateEmails([...subscriberEmails, ...userEmails, ...extraRecipients]);
+    const recipients = rawRecipients.filter((email) => !suppressedSet.has(email));
+    const excludedCount = rawRecipients.length - recipients.length;
+
     if (recipients.length === 0) {
       return {
         status: 200,
@@ -1539,10 +1614,19 @@ export async function handleSendEmailRequest(
           ok: true,
           configured: true,
           sentCount: 0,
-          message: 'No subscriber emails found yet.',
+          excludedCount,
+          message:
+            excludedCount > 0
+              ? 'All matching contacts are currently in the excluded list.'
+              : 'No subscriber emails found yet.',
         },
       };
     }
+
+    if (recentBroadcasts.size > 200) {
+      recentBroadcasts.clear();
+    }
+    recentBroadcasts.set(broadcastKey, now);
 
     const broadcastMail = buildBulletinBroadcastEmail(
       {
@@ -1588,12 +1672,16 @@ export async function handleSendEmailRequest(
           ok: true,
           configured: true,
           sentCount,
+          excludedCount,
         },
       };
     } catch (mailError) {
+      if (sentCount === 0) {
+        recentBroadcasts.delete(broadcastKey);
+      }
       const msg = mailError instanceof Error ? mailError.message : 'SMTP send failed.';
       console.error('Bulletin broadcast failed:', mailError);
-      return { status: 502, body: { ok: false, configured: true, sentCount, error: msg } };
+      return { status: 502, body: { ok: false, configured: true, sentCount, excludedCount, error: msg } };
     }
   }
 

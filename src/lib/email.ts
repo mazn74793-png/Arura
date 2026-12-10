@@ -10,8 +10,10 @@ export interface EmailDispatchResult {
   subscriberSent?: boolean;
   adminsSent?: boolean;
   deduped?: boolean;
+  skippedSuppressed?: boolean;
   adminCount?: number;
   sentCount?: number;
+  excludedCount?: number;
   error?: string;
   message?: string;
 }
@@ -173,7 +175,22 @@ async function collectAdminAudienceEmails(
   if (includeAccounts) tasks.push(getDocs(collection(db, 'users')));
   if (includeOrders) tasks.push(getDocs(collection(db, 'orders')));
 
-  const results = await Promise.allSettled(tasks);
+  const [results, suppressedResult] = await Promise.all([
+    Promise.allSettled(tasks),
+    getDocs(collection(db, 'suppressed_emails')).catch(() => null),
+  ]);
+
+  const suppressed = new Set<string>();
+  if (suppressedResult) {
+    suppressedResult.docs.forEach((docSnap) => {
+      const raw = docSnap.data()?.email;
+      if (typeof raw === 'string') {
+        const cleaned = raw.trim().toLowerCase();
+        if (cleaned) suppressed.add(cleaned);
+      }
+    });
+  }
+
   const emails = new Set<string>();
 
   for (const res of results) {
@@ -182,7 +199,7 @@ async function collectAdminAudienceEmails(
       const raw = docSnap.data()?.email;
       if (typeof raw === 'string') {
         const cleaned = raw.trim().toLowerCase();
-        if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) {
+        if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned) && !suppressed.has(cleaned)) {
           emails.add(cleaned);
         }
       }

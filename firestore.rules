@@ -76,6 +76,17 @@ service cloud.firestore {
              data.createdAt == request.time;
     }
 
+    function isValidSuppressedEmail(data) {
+      return data.keys().hasAll(['email', 'createdAt']) &&
+             data.keys().hasOnly(['email', 'reason', 'createdAt']) &&
+             data.email is string &&
+             data.email.size() >= 5 &&
+             data.email.size() <= 160 &&
+             data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$') &&
+             (!('reason' in data) || data.reason == null || (data.reason is string && data.reason.size() <= 160)) &&
+             data.createdAt == request.time;
+    }
+
     // --- Collection Rules ---
 
     match /test/connection {
@@ -146,6 +157,13 @@ service cloud.firestore {
                     isValidSubscriber(incoming()) &&
                     (isAdmin() || incoming().email == existing().email) &&
                     incoming().diff(existing()).affectedKeys().hasOnly(['createdAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /suppressed_emails/{emailId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && isValidId(emailId) && isValidSuppressedEmail(incoming());
+      allow update: if isAdmin() && isValidId(emailId) && isValidSuppressedEmail(incoming()) && incoming().email == existing().email;
       allow delete: if isAdmin();
     }
   }

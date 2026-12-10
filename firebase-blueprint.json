@@ -181,6 +181,25 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "createdAt"]
+    },
+    "SuppressedEmail": {
+      "title": "Suppressed Email",
+      "description": "Email excluded from future store broadcasts and drop alerts",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 160,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "createdAt"]
     }
   },
   "firestore": {
@@ -219,6 +238,10 @@
     "/subscribers/{subscriberId}": {
       "schema": "Subscriber",
       "description": "Newsletter subscriber emails"
+    },
+    "/suppressed_emails/{emailId}": {
+      "schema": "SuppressedEmail",
+      "description": "Admin-managed excluded or bounced emails"
     }
   }
 }

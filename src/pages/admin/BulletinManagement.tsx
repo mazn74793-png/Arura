@@ -13,6 +13,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import {
   AlertCircle,
+  Ban,
   CheckCircle2,
   Copy,
   Download,
@@ -20,6 +21,7 @@ import {
   Loader2,
   Mail,
   Megaphone,
+  RotateCcw,
   Search,
   Send,
   Trash2,
@@ -63,6 +65,13 @@ interface UnifiedRecipient {
   joinedIso: string;
 }
 
+interface SuppressedRecord {
+  id: string;
+  email: string;
+  reason?: string;
+  createdAt?: { toDate?: () => Date } | null;
+}
+
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function formatJoinedDate(ts?: { toDate?: () => Date } | null): { label: string; iso: string } {
@@ -83,14 +92,19 @@ export default function BulletinManagement() {
 
   const [subscribers, setSubscribers] = useState<SubscriberRecord[]>([]);
   const [accounts, setAccounts] = useState<AccountRecord[]>([]);
+  const [suppressedList, setSuppressedList] = useState<SuppressedRecord[]>([]);
   const [loadingSubscribers, setLoadingSubscribers] = useState(true);
   const [emailStatus, setEmailStatus] = useState<EmailServiceStatus | null>(null);
 
   // Audience directory controls
   const [searchTerm, setSearchTerm] = useState('');
-  const [directoryTab, setDirectoryTab] = useState<'all' | 'subscribers' | 'accounts'>('all');
+  const [directoryTab, setDirectoryTab] = useState<'all' | 'subscribers' | 'accounts' | 'excluded'>('all');
   const [newEmailInput, setNewEmailInput] = useState('');
   const [addingSubscriber, setAddingSubscriber] = useState(false);
+  const [excludeEmailInput, setExcludeEmailInput] = useState('');
+  const [addingExclusion, setAddingExclusion] = useState(false);
+  const [blockingEmail, setBlockingEmail] = useState<string | null>(null);
+  const [unblockingId, setUnblockingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [copiedList, setCopiedList] = useState(false);
@@ -137,6 +151,27 @@ export default function BulletinManagement() {
   }, []);
 
   useEffect(() => {
+    const q = query(collection(db, 'suppressed_emails'), orderBy('createdAt', 'desc'));
+    const unsub = onSnapshot(
+      q,
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => ({
+          id: d.id,
+          email: String(d.data().email || '').trim().toLowerCase(),
+          reason: typeof d.data().reason === 'string' ? d.data().reason : undefined,
+          createdAt: d.data().createdAt || null,
+        }));
+        setSuppressedList(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'suppressed_emails');
+      }
+    );
+
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
     async function loadSupportingData() {
       try {
         const usersSnap = await getDocs(collection(db, 'users'));
@@ -162,10 +197,25 @@ export default function BulletinManagement() {
     void fetchEmailServiceStatus().then(setEmailStatus);
   }, []);
 
+  const suppressedSet = useMemo(
+    () => new Set(suppressedList.map((item) => item.email)),
+    [suppressedList]
+  );
+
+  const activeSubscribers = useMemo(
+    () => subscribers.filter((sub) => !suppressedSet.has(sub.email)),
+    [subscribers, suppressedSet]
+  );
+
+  const activeAccounts = useMemo(
+    () => accounts.filter((acc) => !suppressedSet.has(acc.email)),
+    [accounts, suppressedSet]
+  );
+
   const unifiedAudience = useMemo(() => {
     const byEmail = new Map<string, UnifiedRecipient>();
 
-    subscribers.forEach((sub) => {
+    activeSubscribers.forEach((sub) => {
       if (!EMAIL_PATTERN.test(sub.email)) return;
       const dateInfo = formatJoinedDate(sub.createdAt);
       byEmail.set(sub.email, {
@@ -178,7 +228,7 @@ export default function BulletinManagement() {
       });
     });
 
-    accounts.forEach((acc) => {
+    activeAccounts.forEach((acc) => {
       const existing = byEmail.get(acc.email);
       const dateInfo = formatJoinedDate(acc.createdAt);
       if (existing) {
@@ -197,12 +247,13 @@ export default function BulletinManagement() {
     });
 
     return Array.from(byEmail.values());
-  }, [subscribers, accounts]);
+  }, [activeSubscribers, activeAccounts]);
 
   const totalUniqueAudience = unifiedAudience.length;
-  const targetCount = audience === 'all' ? totalUniqueAudience : subscribers.length;
+  const targetCount = audience === 'all' ? totalUniqueAudience : activeSubscribers.length;
 
   const filteredDirectory = useMemo(() => {
+    if (directoryTab === 'excluded') return [];
     const term = searchTerm.trim().toLowerCase();
     return unifiedAudience.filter((item) => {
       if (directoryTab === 'subscribers' && !item.isSubscriber) return false;
@@ -214,6 +265,16 @@ export default function BulletinManagement() {
       );
     });
   }, [unifiedAudience, directoryTab, searchTerm]);
+
+  const filteredExcluded = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    if (!term) return suppressedList;
+    return suppressedList.filter(
+      (item) =>
+        item.email.includes(term) ||
+        (item.reason && item.reason.toLowerCase().includes(term))
+    );
+  }, [suppressedList, searchTerm]);
 
   const handleSelectFeaturedProduct = (productId: string) => {
     setSelectedProductId(productId);
@@ -262,11 +323,63 @@ export default function BulletinManagement() {
         createdAt: serverTimestamp(),
       });
       setNewEmailInput('');
-      showToast(`${cleaned} added to The Aurora Bulletin.`, 'success');
+      if (suppressedSet.has(cleaned)) {
+        showToast(`${cleaned} is in Excluded list — restore it there to resume emails.`, 'error');
+      } else {
+        showToast(`${cleaned} added to The Aurora Bulletin.`, 'success');
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'subscribers');
     } finally {
       setAddingSubscriber(false);
+    }
+  };
+
+  const handleExcludeEmail = async (emailToExclude: string, reasonText = 'Bounced / excluded by admin') => {
+    const cleaned = emailToExclude.trim().toLowerCase();
+    if (cleaned.length < 5 || cleaned.length > 160 || !EMAIL_PATTERN.test(cleaned)) {
+      showToast('Enter a valid email address to exclude.', 'error');
+      return false;
+    }
+
+    setBlockingEmail(cleaned);
+    try {
+      const safeId = cleaned.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+      await setDoc(doc(db, 'suppressed_emails', safeId), {
+        email: cleaned,
+        reason: reasonText.slice(0, 160),
+        createdAt: serverTimestamp(),
+      });
+      showToast(`${cleaned} excluded from future store emails.`, 'success');
+      return true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'suppressed_emails');
+      return false;
+    } finally {
+      setBlockingEmail(null);
+    }
+  };
+
+  const handleExcludeFormSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAddingExclusion(true);
+    try {
+      const ok = await handleExcludeEmail(excludeEmailInput, 'Bounced / mailbox full');
+      if (ok) setExcludeEmailInput('');
+    } finally {
+      setAddingExclusion(false);
+    }
+  };
+
+  const handleUnblockEmail = async (record: SuppressedRecord) => {
+    setUnblockingId(record.id);
+    try {
+      await deleteDoc(doc(db, 'suppressed_emails', record.id));
+      showToast(`${record.email} restored to active audience.`, 'success');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `suppressed_emails/${record.id}`);
+    } finally {
+      setUnblockingId(null);
     }
   };
 
@@ -283,19 +396,47 @@ export default function BulletinManagement() {
     }
   };
 
+  const activeExportCount =
+    directoryTab === 'excluded' ? filteredExcluded.length : filteredDirectory.length;
+
   const handleCopyEmails = async () => {
-    if (filteredDirectory.length === 0) return;
+    const list =
+      directoryTab === 'excluded'
+        ? filteredExcluded.map((s) => s.email)
+        : filteredDirectory.map((s) => s.email);
+    if (list.length === 0) return;
     try {
-      await navigator.clipboard.writeText(filteredDirectory.map((s) => s.email).join(', '));
+      await navigator.clipboard.writeText(list.join(', '));
       setCopiedList(true);
       window.setTimeout(() => setCopiedList(false), 2000);
-      showToast(`Copied ${filteredDirectory.length} email(s) to clipboard.`, 'success');
+      showToast(`Copied ${list.length} email(s) to clipboard.`, 'success');
     } catch {
       showToast('Unable to copy emails.', 'error');
     }
   };
 
   const handleExportCsv = () => {
+    if (directoryTab === 'excluded') {
+      if (filteredExcluded.length === 0) return;
+      const rows = [
+        'email,reason,excluded_at',
+        ...filteredExcluded.map((s) => {
+          const dateInfo = formatJoinedDate(s.createdAt);
+          return `"${s.email.replace(/"/g, '""')}","${(s.reason || 'Excluded').replace(/"/g, '""')}","${dateInfo.iso}"`;
+        }),
+      ];
+      const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `aurora-excluded-emails-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      return;
+    }
+
     if (filteredDirectory.length === 0) return;
     const rows = [
       'email,source,joined_at',
@@ -345,7 +486,11 @@ export default function BulletinManagement() {
 
       if (res.ok) {
         if ((res.sentCount || 0) > 0) {
-          showToast(`Bulletin emailed to ${res.sentCount} recipient(s).`, 'success');
+          const excludedNote =
+            res.excludedCount && res.excludedCount > 0
+              ? ` (${res.excludedCount} excluded skipped)`
+              : '';
+          showToast(`Bulletin emailed to ${res.sentCount} recipient(s)${excludedNote}.`, 'success');
           setSubject('');
           setHeadline('');
           setMessage('');
@@ -396,14 +541,14 @@ export default function BulletinManagement() {
           <div className="text-[10px] font-mono uppercase tracking-widest text-neutral-500 flex items-center gap-2">
             <Mail className="w-3.5 h-3.5" /> Bulletin Subscribers
           </div>
-          <div className="text-3xl font-display tabular-nums text-white">{subscribers.length}</div>
+          <div className="text-3xl font-display tabular-nums text-white">{activeSubscribers.length}</div>
         </div>
 
         <div className="bg-neutral-900 border border-white/5 p-5 rounded-2xl space-y-1.5">
           <div className="text-[10px] font-mono uppercase tracking-widest text-neutral-500 flex items-center gap-2">
             <Users className="w-3.5 h-3.5" /> Registered Accounts
           </div>
-          <div className="text-3xl font-display tabular-nums text-white">{accounts.length}</div>
+          <div className="text-3xl font-display tabular-nums text-white">{activeAccounts.length}</div>
         </div>
       </div>
 
@@ -421,7 +566,7 @@ export default function BulletinManagement() {
               <div>
                 <h3 className="font-display uppercase text-lg">Send Bulletin Update</h3>
                 <p className="text-[10px] font-mono text-neutral-500 uppercase tracking-widest">
-                  Emails all subscribers and registered accounts by default
+                  Emails all active subscribers and accounts (excluded addresses are skipped)
                 </p>
               </div>
             </div>
@@ -455,7 +600,7 @@ export default function BulletinManagement() {
                     : 'text-neutral-400 hover:text-white'
                 )}
               >
-                Bulletin Only ({subscribers.length})
+                Bulletin Only ({activeSubscribers.length})
               </button>
             </div>
           </div>
@@ -610,14 +755,15 @@ export default function BulletinManagement() {
             <div>
               <h3 className="font-display uppercase text-lg">Audience Directory</h3>
               <p className="text-[10px] font-mono text-neutral-500 uppercase tracking-widest tabular-nums">
-                {totalUniqueAudience} unique contact{totalUniqueAudience === 1 ? '' : 's'}
+                {totalUniqueAudience} active contact{totalUniqueAudience === 1 ? '' : 's'}
+                {suppressedList.length > 0 ? ` · ${suppressedList.length} excluded` : ''}
               </p>
             </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={handleCopyEmails}
-                disabled={filteredDirectory.length === 0}
+                disabled={activeExportCount === 0}
                 className="px-3 py-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-lg text-[10px] font-mono uppercase tracking-widest text-neutral-200 flex items-center gap-1.5 disabled:opacity-40 whitespace-nowrap"
               >
                 <Copy className="w-3.5 h-3.5" />
@@ -626,7 +772,7 @@ export default function BulletinManagement() {
               <button
                 type="button"
                 onClick={handleExportCsv}
-                disabled={filteredDirectory.length === 0}
+                disabled={activeExportCount === 0}
                 className="px-3 py-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-lg text-[10px] font-mono uppercase tracking-widest text-neutral-200 flex items-center gap-1.5 disabled:opacity-40 whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" />
@@ -635,32 +781,57 @@ export default function BulletinManagement() {
             </div>
           </div>
 
-          {/* Add Subscriber Manually */}
-          <form onSubmit={handleAddSubscriber} className="flex gap-2">
-            <input
-              type="email"
-              required
-              value={newEmailInput}
-              onChange={(e) => setNewEmailInput(e.target.value)}
-              placeholder="Add email manually..."
-              className="flex-1 min-w-0 bg-black border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-mono text-white outline-none focus:border-white transition-colors"
-            />
-            <button
-              type="submit"
-              disabled={addingSubscriber}
-              className="px-4 py-2.5 bg-white text-black rounded-xl text-[10px] font-mono font-bold uppercase tracking-widest hover:bg-neutral-200 transition-colors disabled:opacity-50 flex items-center gap-1.5 shrink-0 whitespace-nowrap"
-            >
-              {addingSubscriber ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <UserPlus className="w-3.5 h-3.5" />
-              )}
-              <span>Add</span>
-            </button>
-          </form>
+          {/* Add Subscriber or Exclude Bounced Email */}
+          {directoryTab === 'excluded' ? (
+            <form onSubmit={handleExcludeFormSubmit} className="flex gap-2">
+              <input
+                type="email"
+                required
+                value={excludeEmailInput}
+                onChange={(e) => setExcludeEmailInput(e.target.value)}
+                placeholder="Exclude bounced / full email..."
+                className="flex-1 min-w-0 bg-black border border-red-500/30 rounded-xl px-3.5 py-2.5 text-xs font-mono text-white outline-none focus:border-red-400 transition-colors"
+              />
+              <button
+                type="submit"
+                disabled={addingExclusion}
+                className="px-4 py-2.5 bg-red-500 text-white rounded-xl text-[10px] font-mono font-bold uppercase tracking-widest hover:bg-red-600 transition-colors disabled:opacity-50 flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+              >
+                {addingExclusion ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Ban className="w-3.5 h-3.5" />
+                )}
+                <span>Exclude</span>
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleAddSubscriber} className="flex gap-2">
+              <input
+                type="email"
+                required
+                value={newEmailInput}
+                onChange={(e) => setNewEmailInput(e.target.value)}
+                placeholder="Add email manually..."
+                className="flex-1 min-w-0 bg-black border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-mono text-white outline-none focus:border-white transition-colors"
+              />
+              <button
+                type="submit"
+                disabled={addingSubscriber}
+                className="px-4 py-2.5 bg-white text-black rounded-xl text-[10px] font-mono font-bold uppercase tracking-widest hover:bg-neutral-200 transition-colors disabled:opacity-50 flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+              >
+                {addingSubscriber ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <UserPlus className="w-3.5 h-3.5" />
+                )}
+                <span>Add</span>
+              </button>
+            </form>
+          )}
 
           {/* Directory Tabs */}
-          <div className="grid grid-cols-3 gap-1 p-1 bg-black border border-white/10 rounded-xl">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 bg-black border border-white/10 rounded-xl">
             <button
               type="button"
               onClick={() => setDirectoryTab('all')}
@@ -679,7 +850,7 @@ export default function BulletinManagement() {
                 directoryTab === 'subscribers' ? 'bg-white text-black font-bold' : 'text-neutral-400 hover:text-white'
               )}
             >
-              Bulletin ({subscribers.length})
+              Bulletin ({activeSubscribers.length})
             </button>
             <button
               type="button"
@@ -689,7 +860,17 @@ export default function BulletinManagement() {
                 directoryTab === 'accounts' ? 'bg-white text-black font-bold' : 'text-neutral-400 hover:text-white'
               )}
             >
-              Accounts ({accounts.length})
+              Accounts ({activeAccounts.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setDirectoryTab('excluded')}
+              className={cn(
+                'py-2 px-2 rounded-lg text-[10px] font-mono uppercase tracking-wider transition-colors whitespace-nowrap tabular-nums',
+                directoryTab === 'excluded' ? 'bg-red-500 text-white font-bold' : 'text-neutral-400 hover:text-red-300'
+              )}
+            >
+              Excluded ({suppressedList.length})
             </button>
           </div>
 
@@ -700,14 +881,56 @@ export default function BulletinManagement() {
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Filter emails or names..."
+              placeholder={directoryTab === 'excluded' ? 'Filter excluded emails...' : 'Filter emails or names...'}
               className="w-full bg-black/60 border border-white/10 rounded-xl py-2.5 pl-9 pr-3.5 text-xs font-mono text-white outline-none focus:border-white transition-colors"
             />
           </div>
 
           {/* List */}
           <div className="space-y-2 max-h-[430px] overflow-y-auto custom-scrollbar pr-1">
-            {loadingSubscribers ? (
+            {directoryTab === 'excluded' ? (
+              filteredExcluded.length === 0 ? (
+                <div className="py-10 px-4 text-center border border-dashed border-white/10 rounded-xl space-y-1.5">
+                  <p className="text-[10px] font-mono uppercase tracking-widest text-neutral-400">
+                    {searchTerm ? 'No matching excluded emails.' : 'No excluded emails yet.'}
+                  </p>
+                  <p className="text-[10px] font-mono text-neutral-600 leading-relaxed">
+                    Add any bounced or full-inbox email above to prevent future drop or Bulletin sends.
+                  </p>
+                </div>
+              ) : (
+                filteredExcluded.map((item) => {
+                  const dateInfo = formatJoinedDate(item.createdAt);
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-3 p-3.5 bg-red-950/20 border border-red-500/20 rounded-xl"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-mono text-neutral-200 truncate">{item.email}</p>
+                        <p className="text-[10px] font-mono text-neutral-500 tabular-nums mt-0.5 truncate">
+                          {item.reason || 'Excluded'} · {dateInfo.label}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={unblockingId === item.id}
+                        onClick={() => handleUnblockEmail(item)}
+                        className="px-2.5 py-1.5 bg-white/5 hover:bg-white/15 border border-white/10 rounded-lg text-[9px] font-mono uppercase tracking-widest text-neutral-200 flex items-center gap-1.5 shrink-0 disabled:opacity-50 whitespace-nowrap"
+                        title="Restore email to active audience"
+                      >
+                        {unblockingId === item.id ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <RotateCcw className="w-3 h-3" />
+                        )}
+                        <span>Restore</span>
+                      </button>
+                    </div>
+                  );
+                })
+              )
+            ) : loadingSubscribers ? (
               <div className="py-12 flex items-center justify-center gap-2 text-[10px] font-mono uppercase tracking-widest text-neutral-500">
                 <Loader2 className="w-4 h-4 animate-spin" /> Loading list...
               </div>
@@ -736,38 +959,55 @@ export default function BulletinManagement() {
                       </p>
                     </div>
 
-                    {entry.subscriberId && (
-                      confirmDeleteId === entry.subscriberId ? (
-                        <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        disabled={blockingEmail === entry.email}
+                        onClick={() => handleExcludeEmail(entry.email, 'Excluded from Bulletin directory')}
+                        className="p-2 text-neutral-500 hover:text-amber-400 hover:bg-amber-500/10 rounded-lg transition-colors disabled:opacity-40"
+                        aria-label={`Exclude ${entry.email} from future emails`}
+                        title="Exclude from all future drops & emails"
+                      >
+                        {blockingEmail === entry.email ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Ban className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+
+                      {entry.subscriberId && (
+                        confirmDeleteId === entry.subscriberId ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={deletingId === entry.subscriberId}
+                              onClick={() => handleDeleteSubscriber(entry.subscriberId!)}
+                              className="px-2.5 py-1.5 bg-red-500 text-white rounded-lg text-[9px] font-mono uppercase font-bold tracking-widest hover:bg-red-600 transition-colors disabled:opacity-50"
+                            >
+                              {deletingId === entry.subscriberId ? '...' : 'Remove'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="p-1.5 text-neutral-400 hover:text-white"
+                              aria-label="Cancel delete"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
                           <button
                             type="button"
-                            disabled={deletingId === entry.subscriberId}
-                            onClick={() => handleDeleteSubscriber(entry.subscriberId!)}
-                            className="px-2.5 py-1.5 bg-red-500 text-white rounded-lg text-[9px] font-mono uppercase font-bold tracking-widest hover:bg-red-600 transition-colors disabled:opacity-50"
+                            onClick={() => setConfirmDeleteId(entry.subscriberId!)}
+                            className="p-2 text-neutral-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"
+                            aria-label={`Remove ${entry.email} from Bulletin`}
+                            title="Remove from Bulletin list"
                           >
-                            {deletingId === entry.subscriberId ? '...' : 'Remove'}
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(null)}
-                            className="p-1.5 text-neutral-400 hover:text-white"
-                            aria-label="Cancel delete"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(entry.subscriberId!)}
-                          className="p-2 text-neutral-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors shrink-0"
-                          aria-label={`Remove ${entry.email} from Bulletin`}
-                          title="Remove from Bulletin list"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )
-                    )}
+                        )
+                      )}
+                    </div>
                   </div>
                 );
               })
